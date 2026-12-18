@@ -465,6 +465,10 @@ impl KeyedItems for TomlItems {
             other => other.to_string(),
         }
     }
+
+    fn key_str<'a>(&self, key: &'a TomlValue) -> Option<&'a str> {
+        key.as_str()
+    }
 }
 
 /// Get a human-readable type name for a TOML value

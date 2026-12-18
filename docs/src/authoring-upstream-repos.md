@@ -270,10 +270,15 @@ stays quiet because re-applying is a no-op.
 item in place, so a consumer that applied v1 and then bumps to v2 gets your
 current field values while keeping anything it added inside those items (an
 extra `with:` entry on your checkout step, an `env:` block on a step you
-own). Items the consumer added themselves are preserved, and so are fields
-the consumer added inside your items. For lists keyed by another field, set
-it explicitly (for example `key: repo` for pre-commit `repos[]`). See
-[Array Merge Modes](configuration.md#array-merge-modes) for the full rules.
+own). For bare `uses:` steps without a `name:`, `merge_by_key` derives the key
+from the action path before `@` so routine SHA bumps update the step in place.
+Unnamed steps using the same action pair by array order (with a warning on
+updates), so giving every step a `name:` is still recommended — especially in
+jobs that use one action more than once. Items the consumer added themselves
+are preserved, and so are fields the consumer added inside your items. For
+lists keyed by another field, set it explicitly (for example `key: repo` for
+pre-commit `repos[]`). See [Array Merge Modes](configuration.md#array-merge-modes)
+for the full rules.
 
 Matching by key means "this is the same item, bring it up to date", not
 "discard it and take the upstream copy" (issue #372): your fields win

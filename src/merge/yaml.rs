@@ -386,6 +386,10 @@ impl KeyedItems for YamlItems {
             other => format!("{:?}", other),
         }
     }
+
+    fn key_str<'a>(&self, key: &'a YamlValue) -> Option<&'a str> {
+        key.as_str()
+    }
 }
 
 /// Get a human-readable type name for a YAML value
@@ -2207,6 +2211,66 @@ mod tests {
 
             apply_yaml_merge_operation(&mut fs, &op).unwrap();
             let first = read_file_as_string(&fs, "dest.yaml").unwrap();
+            apply_yaml_merge_operation(&mut fs, &op).unwrap();
+            let second = read_file_as_string(&fs, "dest.yaml").unwrap();
+            assert_eq!(first, second);
+        }
+
+        #[test]
+        fn test_yaml_merge_by_key_updates_bare_uses_step_in_place_on_sha_bump() {
+            // Issue #381: Renovate/Dependabot bumps the SHA after `@` on bare
+            // `uses:` steps. The step must update in place while preserving
+            // consumer-added `with:` fields and leaving a named consumer step
+            // using the same action untouched.
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.yaml",
+                File::from_string(
+                    "steps:\n  - uses: actions/checkout@de0fac2\n    with:\n      persist-credentials: false\n  - name: Test\n    run: make test\n",
+                ),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.yaml",
+                File::from_string(
+                    "steps:\n  - name: Checkout docs\n    uses: actions/checkout@11bd719\n    with:\n      repository: org/docs\n  - uses: actions/checkout@11bd719\n    with:\n      fetch-depth: 0\n  - name: Test\n    run: make test\n",
+                ),
+            )
+            .unwrap();
+
+            let op = YamlMergeOp {
+                source: Some("source.yaml".to_string()),
+                dest: Some("dest.yaml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                ..Default::default()
+            };
+
+            apply_yaml_merge_operation(&mut fs, &op).unwrap();
+            let first = read_file_as_string(&fs, "dest.yaml").unwrap();
+            let parsed: YamlValue = serde_yaml::from_str(&first).unwrap();
+            let steps = parsed["steps"].as_sequence().unwrap();
+
+            assert_eq!(steps.len(), 3, "bare step must update in place, not append");
+            assert_eq!(
+                steps[0]["name"],
+                YamlValue::String("Checkout docs".to_string())
+            );
+            assert_eq!(
+                steps[0]["uses"],
+                YamlValue::String("actions/checkout@11bd719".to_string())
+            );
+            assert_eq!(
+                steps[1]["uses"],
+                YamlValue::String("actions/checkout@de0fac2".to_string())
+            );
+            assert_eq!(
+                steps[1]["with"]["persist-credentials"],
+                YamlValue::Bool(false)
+            );
+            assert_eq!(steps[1]["with"]["fetch-depth"], YamlValue::Number(0.into()));
+            assert_eq!(steps[2]["name"], YamlValue::String("Test".to_string()));
+
+            // Re-apply must be a fixed point.
             apply_yaml_merge_operation(&mut fs, &op).unwrap();
             let second = read_file_as_string(&fs, "dest.yaml").unwrap();
             assert_eq!(first, second);

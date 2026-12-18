@@ -706,8 +706,15 @@ on another field (for example `repo` for pre-commit `repos[]`); for XML the
 key is an attribute (`name`, then `id`). An explicit `key:` only applies to
 items that carry the field; items without it key on `name`, `uses`, or `id`.
 That covers nested arrays: with `key: repo`, the `hooks[]` in each matched
-repo key on `id`. Items with none of these fields fall back to
-`append_unique` behavior. `merge_by_key` is idempotent: re-running `apply`
+repo key on `id`. For an unnamed item that falls through to the default `uses`
+candidate, the key is derived from the action path before `@`
+(`actions/checkout`, `./.github/actions/local`, `docker://alpine`), so SHA or
+version bumps on bare `uses:` steps update in place rather than appending a
+duplicate; named destination items never match an unnamed `uses:` source item.
+Multiple unnamed items sharing the same action pair in array order and log a
+warning when an update changes one — give each step a `name:` whenever a job
+uses the same action more than once. Items with none of these fields fall back
+to `append_unique` behavior. `merge_by_key` is idempotent: re-running `apply`
 after an upstream bump updates the changed items without duplicating them.
 
 A matched item is deep-merged field by field, not replaced whole (issue

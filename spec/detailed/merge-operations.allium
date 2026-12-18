@@ -283,6 +283,15 @@ rule ArrayMergeByKey {
         -- should be unique within an array; duplicate keys consume
         -- destination items in order.
         --
+        -- When an unnamed item falls through to the default `uses` candidate
+        -- (no explicit `key: uses`), the key is derived from the action path
+        -- before `@` (`actions/checkout`, `./.github/actions/local`,
+        -- `docker://alpine`), so Renovate/Dependabot SHA or tag bumps update
+        -- bare `uses:` steps in place (issue #381). Named destination items
+        -- stay out of that unnamed `uses:` pool. When more than one unnamed
+        -- item shares the same derived action path on either side and items
+        -- are paired by order, a warning is logged when a paired item changes.
+        --
         -- Across tiers the pipeline decides which side is the source. A
         -- file a repo includes itself is merged with its upstream's copy
         -- as the source first (own order kept, upstream-only items added)

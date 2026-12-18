@@ -10,7 +10,7 @@
 //! The `Vec`-backed formats apply that plan through [`merge_vec_by_key`];
 //! XML applies it to its DOM in `xml.rs`.
 
-use log::info;
+use log::{info, warn};
 
 use super::ARRAY_KEY_FIELD_CANDIDATES;
 use crate::config::InsertPosition;
@@ -31,6 +31,14 @@ pub(crate) trait KeyedItems {
 
     /// Plain text for a key value in log output (no quotes or type wrappers).
     fn key_text(&self, key: &Self::Key) -> String;
+
+    /// String slice for a string-typed key, or `None` for non-string scalars.
+    /// Used to derive the action path before `@` for unnamed `uses:` items
+    /// (issue #381).
+    fn key_str<'a>(&self, key: &'a Self::Key) -> Option<&'a str> {
+        let _ = key;
+        None
+    }
 
     /// Fields tried in order when no explicit `key:` is configured.
     fn key_candidates(&self) -> &'static [&'static str] {
@@ -64,6 +72,45 @@ pub(crate) struct KeyedMergePlan {
     pub replaced: Vec<Replacement>,
     /// Indices into the source array of items to insert at `position`.
     pub new_items: Vec<usize>,
+    /// Derived `uses:` action-path keys that paired items by order because
+    /// more than one unnamed item shared the same action on either side
+    /// (issue #381). Deduplicated in source order.
+    pub ambiguous_derived_keys: Vec<String>,
+}
+
+/// For an unnamed item matched via the default `uses` candidate, derive its
+/// identity from the action path before `@` so Renovate/Dependabot SHA or tag
+/// bumps update the step in place (issue #381).
+///
+/// Local paths (`./.github/actions/local`) and image refs without `@`
+/// (`docker://alpine`) have no `@` and are returned as written. A leading `@`
+/// with an empty prefix is left as written rather than collapsing to `""`.
+fn derive_uses_key(uses: &str) -> &str {
+    match uses.split_once('@') {
+        Some((path, _)) if !path.is_empty() => path,
+        _ => uses,
+    }
+}
+
+/// Derived `uses:` action-path key for `item` when `resolve_key` lands on the
+/// default `uses` candidate (not an explicit `key: uses`) and its value is a
+/// string scalar. Returns `None` for named items, items matched on another
+/// field, or non-string `uses` values.
+fn derived_uses_key<A: KeyedItems>(
+    adapter: &A,
+    item: &A::Item,
+    explicit_key: Option<&str>,
+) -> Option<String> {
+    if explicit_key == Some("uses") {
+        return None;
+    }
+    let (field, key) = resolve_key(adapter, item, explicit_key)?;
+    if field != "uses" {
+        return None;
+    }
+    adapter
+        .key_str(&key)
+        .map(|s| derive_uses_key(s).to_string())
 }
 
 /// Decide, for each source item, whether it replaces a destination item or
@@ -71,11 +118,14 @@ pub(crate) struct KeyedMergePlan {
 ///
 /// A source item's key field is the explicit `key` when the item carries it
 /// as a scalar, otherwise the first candidate field the item carries as a
-/// scalar. A keyed item replaces the first not-yet-consumed destination item
-/// with an equal key value, so the edit lands in place instead of piling up
-/// as a duplicate (issue #370); with no match it is new. A keyless item is
-/// new unless it equals an unconsumed destination item or an item already
-/// marked new.
+/// scalar. For an unnamed item that falls through to the default `uses`
+/// candidate, the key is derived from the action path before `@` so a SHA or
+/// version bump updates the step in place (issue #381); named destination
+/// items stay out of that pool. A keyed item replaces the first
+/// not-yet-consumed destination item with an equal key value, so the edit
+/// lands in place instead of piling up as a duplicate (issue #370); with no
+/// match it is new. A keyless item is new unless it equals an unconsumed
+/// destination item or an item already marked new.
 pub(crate) fn plan_keyed_merge<A: KeyedItems>(
     adapter: &A,
     dest: &[A::Item],
@@ -85,7 +135,53 @@ pub(crate) fn plan_keyed_merge<A: KeyedItems>(
     let mut consumed = vec![false; dest.len()];
     let mut plan = KeyedMergePlan::default();
 
+    // Precompute derived `uses:` keys for unnamed dest items once so matching
+    // and ambiguity detection share the exact same pool.
+    let dest_derived: Vec<Option<String>> = dest
+        .iter()
+        .map(|item| derived_uses_key(adapter, item, explicit_key))
+        .collect();
+    let source_derived: Vec<Option<String>> = source
+        .iter()
+        .map(|item| derived_uses_key(adapter, item, explicit_key))
+        .collect();
+
     for (src_idx, src_item) in source.iter().enumerate() {
+        if let Some(ref action_key) = source_derived[src_idx] {
+            let matched = dest_derived
+                .iter()
+                .enumerate()
+                .position(|(dst_idx, dst_key)| {
+                    !consumed[dst_idx] && dst_key.as_deref() == Some(action_key.as_str())
+                });
+            match matched {
+                Some(dst_idx) => {
+                    consumed[dst_idx] = true;
+                    plan.replaced.push(Replacement {
+                        source: src_idx,
+                        dest: dst_idx,
+                        field: "uses".to_string(),
+                        key: action_key.clone(),
+                    });
+                    let src_count = source_derived
+                        .iter()
+                        .filter(|k| k.as_deref() == Some(action_key.as_str()))
+                        .count();
+                    let dst_count = dest_derived
+                        .iter()
+                        .filter(|k| k.as_deref() == Some(action_key.as_str()))
+                        .count();
+                    if (src_count > 1 || dst_count > 1)
+                        && !plan.ambiguous_derived_keys.contains(action_key)
+                    {
+                        plan.ambiguous_derived_keys.push(action_key.clone());
+                    }
+                }
+                None => plan.new_items.push(src_idx),
+            }
+            continue;
+        }
+
         match resolve_key(adapter, src_item, explicit_key) {
             Some((field, key)) => {
                 let matched = dest.iter().enumerate().position(|(dst_idx, dst_item)| {
@@ -178,6 +274,21 @@ pub(crate) fn log_replacement(site: &MergeSite<'_>, replacement: &Replacement) {
     );
 }
 
+/// Warn once when a derived `uses:` action-path key paired items by order
+/// because more than one unnamed item shared that action on either side
+/// (issue #381).
+fn log_ambiguous_derived_key(site: &MergeSite<'_>, key: &str) {
+    let path = if site.path.is_empty() {
+        "<root>"
+    } else {
+        site.path
+    };
+    warn!(
+        "{}: matched {}[uses={}] by order (multiple unnamed items share this action); add a `name:` to each item to match them explicitly",
+        site.dst_file, path, key
+    );
+}
+
 /// Apply [`plan_keyed_merge`] to a `Vec`-backed array in place, then insert
 /// the new items at `position`.
 ///
@@ -203,6 +314,7 @@ pub(crate) fn merge_vec_by_key<A, F>(
 {
     let plan = plan_keyed_merge(adapter, target, source, explicit_key);
     let mut merge_item = merge_item;
+    let mut changed_derived_keys: Vec<&str> = Vec::new();
 
     for replacement in &plan.replaced {
         let incoming = &source[replacement.source];
@@ -213,8 +325,19 @@ pub(crate) fn merge_vec_by_key<A, F>(
         merge_item(&mut merged, incoming);
         if adapter.item_changed(&target[replacement.dest], &merged) {
             log_replacement(site, replacement);
+            if replacement.field == "uses"
+                && !changed_derived_keys.contains(&replacement.key.as_str())
+            {
+                changed_derived_keys.push(&replacement.key);
+            }
         }
         target[replacement.dest] = merged;
+    }
+
+    for key in &plan.ambiguous_derived_keys {
+        if changed_derived_keys.contains(&key.as_str()) {
+            log_ambiguous_derived_key(site, key);
+        }
     }
 
     let new_items: Vec<A::Item> = plan
@@ -266,6 +389,10 @@ mod tests {
         fn key_text(&self, key: &String) -> String {
             key.clone()
         }
+
+        fn key_str<'a>(&self, key: &'a String) -> Option<&'a str> {
+            Some(key.as_str())
+        }
     }
 
     /// Field-by-field merge of a matched pair, like the format engines do:
@@ -310,6 +437,7 @@ mod tests {
                     key: "lint".to_string(),
                 }],
                 new_items: vec![1],
+                ambiguous_derived_keys: vec![],
             }
         );
     }
@@ -397,7 +525,7 @@ mod tests {
         ];
         let source = vec![
             rec(&[("uses", "actions/checkout@v4"), ("with", "fetch-depth=0")]),
-            rec(&[("uses", "actions/cache@v5"), ("id", "cache")]),
+            rec(&[("uses", "actions/other@v4"), ("id", "cache")]),
         ];
 
         let plan = plan_keyed_merge(&RecItems, &dest, &source, None);
@@ -408,11 +536,136 @@ mod tests {
                 source: 0,
                 dest: 0,
                 field: "uses".to_string(),
-                key: "actions/checkout@v4".to_string(),
+                key: "actions/checkout".to_string(),
             }]
         );
-        // `uses` outranks `id`, so the bumped cache step matches nothing.
+        // `uses` outranks `id`, so a different action with the same `id` matches nothing.
         assert_eq!(plan.new_items, vec![1]);
+    }
+
+    #[test]
+    fn unnamed_uses_step_matches_on_action_path_before_at() {
+        // Issue #381: Renovate/Dependabot SHA bumps change only the part after
+        // `@`, so unnamed `uses:` steps match on the action path before `@`.
+        let dest = vec![
+            rec(&[
+                ("uses", "actions/checkout@11bd719"),
+                ("with", "fetch-depth=0"),
+            ]),
+            rec(&[("uses", "./.github/actions/local")]),
+            rec(&[("uses", "docker://alpine")]),
+            rec(&[("uses", "docker://ghcr.io/org/img@sha256:old")]),
+        ];
+        let source = vec![
+            rec(&[("uses", "actions/checkout@de0fac2")]),
+            rec(&[("uses", "./.github/actions/local"), ("if", "always()")]),
+            rec(&[("uses", "docker://alpine"), ("env", "A=1")]),
+            rec(&[("uses", "docker://ghcr.io/org/img@sha256:new")]),
+        ];
+
+        let plan = plan_keyed_merge(&RecItems, &dest, &source, None);
+
+        assert_eq!(
+            plan.replaced,
+            vec![
+                Replacement {
+                    source: 0,
+                    dest: 0,
+                    field: "uses".to_string(),
+                    key: "actions/checkout".to_string(),
+                },
+                Replacement {
+                    source: 1,
+                    dest: 1,
+                    field: "uses".to_string(),
+                    key: "./.github/actions/local".to_string(),
+                },
+                Replacement {
+                    source: 2,
+                    dest: 2,
+                    field: "uses".to_string(),
+                    key: "docker://alpine".to_string(),
+                },
+                Replacement {
+                    source: 3,
+                    dest: 3,
+                    field: "uses".to_string(),
+                    key: "docker://ghcr.io/org/img".to_string(),
+                },
+            ]
+        );
+        assert_eq!(plan.new_items, Vec::<usize>::new());
+        assert_eq!(plan.ambiguous_derived_keys, Vec::<String>::new());
+    }
+
+    #[test]
+    fn named_dest_step_does_not_match_unnamed_uses_source_step() {
+        // Naming a consumer-added step takes it out of the unnamed `uses:` pool
+        // so an upstream bare `uses:` step updates the upstream's bare step
+        // rather than clobbering the consumer's named step (issue #381).
+        let dest = vec![
+            rec(&[("name", "Checkout docs"), ("uses", "actions/checkout@old")]),
+            rec(&[("uses", "actions/checkout@old")]),
+        ];
+        let source = vec![rec(&[("uses", "actions/checkout@new")])];
+
+        let plan = plan_keyed_merge(&RecItems, &dest, &source, None);
+
+        assert_eq!(
+            plan.replaced,
+            vec![Replacement {
+                source: 0,
+                dest: 1,
+                field: "uses".to_string(),
+                key: "actions/checkout".to_string(),
+            }]
+        );
+        assert_eq!(plan.new_items, Vec::<usize>::new());
+        assert_eq!(plan.ambiguous_derived_keys, Vec::<String>::new());
+    }
+
+    #[test]
+    fn explicit_key_uses_matches_exact_value_without_stripping_at() {
+        let dest = vec![rec(&[("uses", "actions/checkout@old")])];
+        let source = vec![rec(&[("uses", "actions/checkout@new")])];
+
+        let plan = plan_keyed_merge(&RecItems, &dest, &source, Some("uses"));
+
+        assert_eq!(plan.replaced, Vec::<Replacement>::new());
+        assert_eq!(plan.new_items, vec![0]);
+    }
+
+    #[test]
+    fn multiple_unnamed_same_action_steps_pair_in_order_and_flag_ambiguity() {
+        let dest = vec![
+            rec(&[("uses", "actions/cache@old"), ("path", "a")]),
+            rec(&[("uses", "actions/cache@old"), ("path", "b")]),
+        ];
+        let source = vec![
+            rec(&[("uses", "actions/cache@new"), ("path", "a")]),
+            rec(&[("uses", "actions/cache@new"), ("path", "b")]),
+        ];
+
+        let plan = plan_keyed_merge(&RecItems, &dest, &source, None);
+
+        let slots: Vec<(usize, usize)> = plan.replaced.iter().map(|r| (r.source, r.dest)).collect();
+        assert_eq!(slots, vec![(0, 0), (1, 1)]);
+        assert_eq!(plan.new_items, Vec::<usize>::new());
+        assert_eq!(
+            plan.ambiguous_derived_keys,
+            vec!["actions/cache".to_string()]
+        );
+    }
+
+    #[test]
+    fn leading_at_in_uses_is_not_collapsed_to_empty_key() {
+        let dest = vec![rec(&[("uses", "@foo")])];
+        let source = vec![rec(&[("uses", "@bar")])];
+
+        let plan = plan_keyed_merge(&RecItems, &dest, &source, None);
+
+        assert_eq!(plan.replaced, Vec::<Replacement>::new());
+        assert_eq!(plan.new_items, vec![0]);
     }
 
     #[test]
