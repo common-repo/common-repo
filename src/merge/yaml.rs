@@ -421,7 +421,7 @@ pub fn get_yaml_type_name(value: &YamlValue) -> &'static str {
 ///
 /// Returns `Error::Merge` if:
 /// - Source file cannot be read
-/// - Source YAML is invalid
+/// - Source or destination YAML is invalid
 /// - Path navigation fails
 /// - Result cannot be serialized
 pub fn apply_yaml_merge_operation(fs: &mut MemoryFS, op: &YamlMergeOp) -> Result<()> {
@@ -457,7 +457,10 @@ pub fn apply_yaml_merge_operation(fs: &mut MemoryFS, op: &YamlMergeOp) -> Result
     let dest_content = dest_read.unwrap_or_else(|| "---\n".to_string());
 
     let mut dest_value: YamlValue =
-        serde_yaml::from_str(&dest_content).unwrap_or(YamlValue::Mapping(Default::default()));
+        serde_yaml::from_str(&dest_content).map_err(|err| Error::Merge {
+            operation: "yaml merge".to_string(),
+            message: format!("Failed to parse destination YAML '{}': {}", dest_path, err),
+        })?;
     let before_merge = dest_value.clone();
     let source_value: YamlValue =
         serde_yaml::from_str(&source_content).map_err(|err| Error::Merge {
@@ -1052,6 +1055,36 @@ mod tests {
             assert!(result.is_err());
             let err_msg = result.unwrap_err().to_string();
             assert!(err_msg.contains("parse source YAML"));
+        }
+
+        #[test]
+        fn test_yaml_merge_invalid_dest_yaml_returns_error() {
+            let mut fs = MemoryFS::new();
+            fs.add_file("source.yaml", File::from_string("key: value\n"))
+                .unwrap();
+            let broken_dest = "[unterminated\n";
+            fs.add_file("dest.yaml", File::from_string(broken_dest))
+                .unwrap();
+
+            let op = YamlMergeOp {
+                source: Some("source.yaml".to_string()),
+                dest: Some("dest.yaml".to_string()),
+                ..Default::default()
+            };
+
+            let result = apply_yaml_merge_operation(&mut fs, &op);
+            assert!(result.is_err(), "unparseable destination YAML must error");
+            let err_msg = result.unwrap_err().to_string();
+            assert!(
+                err_msg.contains("parse destination YAML") && err_msg.contains("dest.yaml"),
+                "error should name destination YAML path, got: {}",
+                err_msg
+            );
+            assert_eq!(
+                read_file_as_string(&fs, "dest.yaml").unwrap(),
+                broken_dest,
+                "unparseable destination bytes must be left untouched"
+            );
         }
     }
 
