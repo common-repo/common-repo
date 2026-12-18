@@ -25,7 +25,7 @@ Declare configuration files as versioned dependencies. Pull from multiple Git re
     source: ci-jobs.yml
     dest: .github/workflows/ci.yml
     path: jobs
-    append: true
+    array_mode: append
 ```
 
 ```bash
@@ -124,7 +124,7 @@ Merge operations write into existing files at a specific path instead of replaci
     source: ci-jobs.yml
     dest: .github/workflows/ci.yml
     path: jobs
-    append: true
+    array_mode: append
 
 # Merge into .scripts in package.json
 - json:

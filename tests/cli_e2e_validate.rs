@@ -303,3 +303,63 @@ fn validate_check_repos_skips_local_repos() {
         .success()
         .stdout(predicate::str::contains("local, skipping network check"));
 }
+
+#[test]
+fn validate_rejects_unknown_operator_inner_field() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let config_file = temp.child(".common-repo.yaml");
+
+    config_file
+        .write_str(
+            r#"
+- yaml:
+    source: extra-hooks.yml
+    dest: .pre-commit-config.yaml
+    path: repos
+    append: true
+"#,
+        )
+        .unwrap();
+
+    let mut cmd = cargo_bin_cmd!("common-repo");
+
+    cmd.current_dir(temp.path())
+        .arg("validate")
+        .arg("--config")
+        .arg(config_file.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "unknown field `append` in `yaml` operation",
+        ))
+        .stderr(predicate::str::contains("Accepted fields:"))
+        .stderr(predicate::str::contains("array_mode"));
+}
+
+#[test]
+fn validate_rejects_unknown_operator_sibling_field() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let config_file = temp.child(".common-repo.yaml");
+
+    config_file
+        .write_str(
+            r#"
+- yaml:
+    auto-merge: .github/workflows/ci.yaml
+  also-bogus: true
+"#,
+        )
+        .unwrap();
+
+    let mut cmd = cargo_bin_cmd!("common-repo");
+
+    cmd.current_dir(temp.path())
+        .arg("validate")
+        .arg("--config")
+        .arg(config_file.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "unknown field `also-bogus` in `yaml` operation",
+        ));
+}

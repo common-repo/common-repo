@@ -201,11 +201,9 @@ fn if_exists_upstream_auto_merge_overrides_consumer_preserve() {
 
 #[test]
 #[cfg_attr(not(feature = "integration-tests"), ignore)]
-fn if_exists_unknown_sibling_warns_not_errors() {
-    // The typo `if-exits` (instead of `if-exists`) is an unknown sibling key.
-    // The standard serde path (untagged enum) silently ignores unknown fields,
-    // so no WARN message reaches stderr. The important invariant is that the
-    // operation succeeds rather than erroring — the file is still processed.
+fn if_exists_unknown_sibling_errors() {
+    // The typo `if-exits` (instead of `if-exists`) is an unknown sibling key
+    // and must be rejected at parse time rather than silently dropped (#378).
     let tmp = TempDir::new().unwrap();
     let consumer = tmp.path();
     write_local(consumer, "foo.txt", "local");
@@ -216,12 +214,11 @@ fn if_exists_unknown_sibling_warns_not_errors() {
     );
 
     let mut cmd = cargo_bin_cmd!("common-repo");
-    cmd.current_dir(consumer).arg("apply").assert().success();
-    // The file is written (not skipped) because the typo is silently ignored,
-    // leaving if_exists at its default (Overwrite).
-    assert_eq!(
-        fs::read_to_string(consumer.join("foo.txt")).unwrap(),
-        "local"
+    let assert = cmd.current_dir(consumer).arg("apply").assert().failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr);
+    assert!(
+        stderr.contains("if-exits") && stderr.contains("if-exists"),
+        "expected error naming unknown field and accepted fields, got: {stderr}"
     );
 }
 

@@ -38,6 +38,7 @@ use std::collections::HashMap;
 
 /// Represents a tool requirement with version constraint
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tool {
     /// Tool name (e.g., "pre-commit", "rustc")
     pub name: String,
@@ -47,6 +48,7 @@ pub struct Tool {
 
 /// Template variables context
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TemplateVars {
     /// Variable name to value mapping
     pub vars: HashMap<String, String>,
@@ -66,6 +68,7 @@ pub struct SelfOp {
 
 /// Repo operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepoOp {
     /// The URL of the Git repository to inherit from, or a relative/absolute
     /// filesystem path (`./`, `../`, `/`) for a local filesystem repo.
@@ -177,6 +180,7 @@ pub struct TemplateOp {
 
 /// Rename operation mapping
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenameMapping {
     /// A regular expression used to match file paths.
     pub from: String,
@@ -187,6 +191,7 @@ pub struct RenameMapping {
 
 /// Rename operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenameOp {
     /// List of rename mappings
     pub mappings: Vec<RenameMapping>,
@@ -194,6 +199,7 @@ pub struct RenameOp {
 
 /// Tools operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolsOp {
     /// A list of required tools and their version constraints.
     pub tools: Vec<Tool>,
@@ -260,6 +266,7 @@ pub enum IfExists {
 
 /// YAML merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct YamlMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -399,6 +406,7 @@ impl YamlMergeOp {
 
 /// JSON merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct JsonMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -428,6 +436,7 @@ pub struct JsonMergeOp {
 
 /// TOML merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct TomlMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -684,6 +693,7 @@ impl JsonMergeOp {
 
 /// INI merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct IniMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -811,6 +821,7 @@ impl IniMergeOp {
 
 /// Markdown merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MarkdownMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -986,6 +997,7 @@ impl Default for MarkdownMergeOp {
 
 /// XML merge operator configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct XmlMergeOp {
     /// Source fragment file (required unless auto_merge is set)
     #[serde(default)]
@@ -1109,7 +1121,7 @@ impl XmlMergeOp {
 
 /// All possible operation types in the configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Operation {
     /// Inherit from another repository. This is the core operation for sharing
     /// configurations.
@@ -1420,29 +1432,117 @@ fn extract_if_exists_sibling(siblings: &serde_yaml::Mapping) -> Result<IfExists>
         })
 }
 
-/// Emit [`log::warn!`] for any keys in `siblings` that are not in the
-/// allow-list `recognized`. Used at the operator-dispatch layer only —
-/// inner-struct fields (e.g. `RepoOp.url`) are not currently subject to
-/// this warning.
-fn warn_unknown_siblings(op_type: &str, siblings: &serde_yaml::Mapping, recognized: &[&str]) {
-    for (key, _) in siblings {
-        if let Some(key_str) = key.as_str() {
-            if !recognized.contains(&key_str) {
-                // Sanitize control characters (newlines, ANSI escapes, etc.)
-                // so that a malicious or malformed YAML key cannot inject fake
-                // log lines or corrupt terminal output.
-                let key_display: String = key_str
-                    .chars()
-                    .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-                    .collect();
-                log::warn!(
-                    "unknown key '{}' in {} operation, ignoring",
-                    key_display,
-                    op_type
-                );
-            }
+/// Accepted inner fields for each mapping-based operator.
+const REPO_FIELDS: &[&str] = &["url", "ref", "path", "with"];
+const YAML_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "path",
+    "array_mode",
+    "key",
+    "position",
+    "defer",
+    "auto-merge",
+];
+const JSON_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "path",
+    "array_mode",
+    "key",
+    "position",
+    "defer",
+    "auto-merge",
+];
+const TOML_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "path",
+    "preserve-comments",
+    "array_mode",
+    "key",
+    "position",
+    "defer",
+    "auto-merge",
+];
+const INI_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "section",
+    "append",
+    "allow-duplicates",
+    "defer",
+    "auto-merge",
+];
+const MARKDOWN_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "section",
+    "append",
+    "level",
+    "position",
+    "create-section",
+    "defer",
+    "auto-merge",
+];
+const XML_MERGE_FIELDS: &[&str] = &[
+    "source",
+    "dest",
+    "path",
+    "array_mode",
+    "key",
+    "position",
+    "defer",
+    "auto-merge",
+];
+
+/// Sanitize control characters (newlines, ANSI escapes, etc.) in a YAML key
+/// so malformed keys cannot inject fake lines into error messages or output.
+fn sanitize_key(key: &str) -> String {
+    key.chars()
+        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .collect()
+}
+
+/// Reject any field in `mapping` not listed in `accepted`, returning an
+/// [`Error::ConfigParse`] naming the unknown field, the operator, and the
+/// accepted fields (issue #378).
+fn reject_unknown_fields(
+    op_type: &str,
+    mapping: &serde_yaml::Mapping,
+    accepted: &[&str],
+) -> Result<()> {
+    for (key, _) in mapping {
+        let key_display = key
+            .as_str()
+            .map(sanitize_key)
+            .unwrap_or_else(|| format!("{key:?}"));
+        if key.as_str().is_none_or(|k| !accepted.contains(&k)) {
+            let hint = if accepted.is_empty() {
+                format!("'{key_display}' is not a valid sibling key for '{op_type}'")
+            } else {
+                format!("Accepted fields: {}", accepted.join(", "))
+            };
+            return Err(Error::ConfigParse {
+                message: format!("unknown field `{key_display}` in `{op_type}` operation"),
+                hint: Some(hint),
+            });
         }
     }
+    Ok(())
+}
+
+/// Deserialize a merge operator settings struct, reporting any unknown key
+/// with a precise `Error::ConfigParse` naming the operator and accepted fields.
+fn parse_merge_op<T: serde::de::DeserializeOwned>(
+    op_type: &str,
+    value: serde_yaml::Value,
+    accepted: &[&str],
+) -> Result<T> {
+    if let serde_yaml::Value::Mapping(ref map) = value {
+        reject_unknown_fields(op_type, map, accepted)?;
+    }
+    serde_yaml::from_value(value).map_err(Error::Yaml)
 }
 
 /// Convert a YAML mapping to an Operation (handles original format)
@@ -1461,14 +1561,13 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
         })?
         .to_string();
 
-    // Collect remaining sibling keys so individual op arms can read them
-    // (e.g. `if-exists:` on `include:`) and so unknown siblings can be
-    // warned on (see Task 6).
+    // Collect remaining sibling keys so individual op arms can read recognized
+    // siblings (e.g. `if-exists:` on `include:`) and reject unknown ones.
     let siblings: serde_yaml::Mapping = iter.collect();
 
     match op_type.as_str() {
         "repo" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
             // Special handling for repo operations since they may contain 'with' operations
             // that are also in the original format
             let mut repo_map = match value {
@@ -1480,6 +1579,7 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
                     });
                 }
             };
+            reject_unknown_fields(&op_type, &repo_map, REPO_FIELDS)?;
 
             let url = repo_map
                 .remove(serde_yaml::Value::String("url".to_string()))
@@ -1537,7 +1637,7 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
             })
         }
         "include" => {
-            warn_unknown_siblings(&op_type, &siblings, &["if-exists"]);
+            reject_unknown_fields(&op_type, &siblings, &["if-exists"])?;
             let patterns: Vec<String> = serde_yaml::from_value(value).map_err(Error::Yaml)?;
             let if_exists = extract_if_exists_sibling(&siblings)?;
             Ok(Operation::Include {
@@ -1549,27 +1649,43 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
             })
         }
         "exclude" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
             let patterns: Vec<String> = serde_yaml::from_value(value).map_err(Error::Yaml)?;
             Ok(Operation::Exclude {
                 exclude: ExcludeOp { patterns },
             })
         }
         "template" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
             let patterns: Vec<String> = serde_yaml::from_value(value).map_err(Error::Yaml)?;
             Ok(Operation::Template {
                 template: TemplateOp { patterns },
             })
         }
         "rename" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            if let serde_yaml::Value::Mapping(ref map) = value {
+                reject_unknown_fields(&op_type, map, &["mappings"])?;
+                let rename: RenameOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+                return Ok(Operation::Rename { rename });
+            }
             // Try parsing as the current format first (Vec<RenameMapping>)
             match serde_yaml::from_value::<Vec<RenameMapping>>(value.clone()) {
                 Ok(mappings) => Ok(Operation::Rename {
                     rename: RenameOp { mappings },
                 }),
                 Err(_) => {
+                    // Reject multi-key mappings with unknown fields instead of
+                    // falling through to legacy single-pair {regex: replacement} syntax.
+                    if let serde_yaml::Value::Sequence(ref seq) = value {
+                        for item in seq {
+                            if let serde_yaml::Value::Mapping(ref map) = item {
+                                if map.len() > 1 {
+                                    reject_unknown_fields(&op_type, map, &["from", "to"])?;
+                                }
+                            }
+                        }
+                    }
                     // Fall back to original format: Vec<HashMap<String, String>>
                     // where each hashmap represents {"regex": "replacement"}
                     let original_mappings: Vec<std::collections::HashMap<String, String>> =
@@ -1594,13 +1710,27 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
             }
         }
         "tools" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            if let serde_yaml::Value::Mapping(ref map) = value {
+                reject_unknown_fields(&op_type, map, &["tools"])?;
+                let tools: ToolsOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+                return Ok(Operation::Tools { tools });
+            }
             // Try parsing as the current format first (Vec<Tool>)
             match serde_yaml::from_value::<Vec<Tool>>(value.clone()) {
                 Ok(tools) => Ok(Operation::Tools {
                     tools: ToolsOp { tools },
                 }),
                 Err(_) => {
+                    if let serde_yaml::Value::Sequence(ref seq) = value {
+                        for item in seq {
+                            if let serde_yaml::Value::Mapping(ref map) = item {
+                                if map.len() > 1 {
+                                    reject_unknown_fields(&op_type, map, &["name", "version"])?;
+                                }
+                            }
+                        }
+                    }
                     // Fall back to original format: Vec<HashMap<String, String>>
                     // where each hashmap represents {"tool_name": "version"}
                     let original_tools: Vec<std::collections::HashMap<String, String>> =
@@ -1625,8 +1755,8 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
                 }
             }
         }
-        "template-vars" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+        "template-vars" | "template_vars" => {
+            reject_unknown_fields(&op_type, &siblings, &[])?;
             // Try parsing as the current format first (TemplateVars with vars field)
             match serde_yaml::from_value::<TemplateVars>(value.clone()) {
                 Ok(template_vars) => Ok(Operation::TemplateVars { template_vars }),
@@ -1642,37 +1772,37 @@ fn convert_yaml_mapping_to_operation(map: serde_yaml::Mapping) -> Result<Operati
             }
         }
         "yaml" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let yaml: YamlMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let yaml = parse_merge_op(&op_type, value, YAML_MERGE_FIELDS)?;
             Ok(Operation::Yaml { yaml })
         }
         "json" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let json: JsonMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let json = parse_merge_op(&op_type, value, JSON_MERGE_FIELDS)?;
             Ok(Operation::Json { json })
         }
         "toml" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let toml: TomlMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let toml = parse_merge_op(&op_type, value, TOML_MERGE_FIELDS)?;
             Ok(Operation::Toml { toml })
         }
         "ini" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let ini: IniMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let ini = parse_merge_op(&op_type, value, INI_MERGE_FIELDS)?;
             Ok(Operation::Ini { ini })
         }
         "markdown" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let markdown: MarkdownMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let markdown = parse_merge_op(&op_type, value, MARKDOWN_MERGE_FIELDS)?;
             Ok(Operation::Markdown { markdown })
         }
         "xml" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
-            let xml: XmlMergeOp = serde_yaml::from_value(value).map_err(Error::Yaml)?;
+            reject_unknown_fields(&op_type, &siblings, &[])?;
+            let xml = parse_merge_op(&op_type, value, XML_MERGE_FIELDS)?;
             Ok(Operation::Xml { xml })
         }
         "self" => {
-            warn_unknown_siblings(&op_type, &siblings, &[]);
+            reject_unknown_fields(&op_type, &siblings, &[])?;
             // Self operations contain a sub-list of operations
             match value {
                 serde_yaml::Value::Sequence(seq) => {
@@ -4133,105 +4263,144 @@ mod tests {
     }
 
     #[test]
-    fn convert_yaml_mapping_include_warns_on_unknown_sibling() {
-        testing_logger::setup();
+    fn parse_rejects_unknown_sibling_on_include() {
         let yaml = r#"
 - include: ["src/**"]
   if-exits: preserve
 "#;
-        // Parse succeeds — warning is non-fatal.
-        let schema = parse_original_format(yaml).unwrap();
-        match &schema[0] {
-            Operation::Include { include, if_exists } => {
-                assert_eq!(include.patterns, vec!["src/**".to_string()]);
-                assert_eq!(*if_exists, IfExists::Overwrite);
-                assert_eq!(include.if_exists, IfExists::Overwrite);
-            }
-            _ => panic!("expected Operation::Include"),
-        }
-        testing_logger::validate(|captured_logs| {
-            let warnings: Vec<_> = captured_logs
-                .iter()
-                .filter(|l| l.level == log::Level::Warn)
-                .collect();
-            assert_eq!(
-                warnings.len(),
-                1,
-                "expected exactly one warning, got {} warnings",
-                warnings.len()
-            );
-            assert!(
-                warnings[0].body.contains("if-exits"),
-                "warning body: {}",
-                warnings[0].body
-            );
-            assert!(
-                warnings[0].body.contains("include"),
-                "warning body: {}",
-                warnings[0].body
-            );
-        });
+        let err = parse(yaml).expect_err("unknown sibling key on include must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("if-exits"), "error: {msg}");
+        assert!(msg.contains("include"), "error: {msg}");
+        assert!(
+            msg.contains("if-exists"),
+            "hint should list accepted fields: {msg}"
+        );
     }
 
     #[test]
-    fn convert_yaml_mapping_warns_on_unknown_sibling_with_newline() {
-        // A YAML key containing a newline must not appear literally in the log
-        // message — the sanitizer should replace it with U+FFFD.
-        testing_logger::setup();
-        // Construct a YAML mapping directly so the key can contain a literal
-        // newline without going through the YAML parser's string escaping.
-        let mut siblings = serde_yaml::Mapping::new();
-        siblings.insert(
+    fn reject_unknown_fields_sanitizes_control_characters() {
+        let mut mapping = serde_yaml::Mapping::new();
+        mapping.insert(
             serde_yaml::Value::String("if-exits\nFAKE".to_string()),
             serde_yaml::Value::String("preserve".to_string()),
         );
-        warn_unknown_siblings("include", &siblings, &["if-exists"]);
-        testing_logger::validate(|captured_logs| {
-            let warnings: Vec<_> = captured_logs
-                .iter()
-                .filter(|l| l.level == log::Level::Warn)
-                .collect();
-            assert_eq!(warnings.len(), 1, "expected one warning");
-            assert!(
-                !warnings[0].body.contains('\n'),
-                "warning body must not contain a literal newline: {:?}",
-                warnings[0].body
-            );
-            assert!(
-                warnings[0].body.contains('\u{FFFD}'),
-                "warning body should contain replacement character: {:?}",
-                warnings[0].body
-            );
-        });
+        let err = reject_unknown_fields("include", &mapping, &["if-exists"])
+            .expect_err("unknown key with control char must fail");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("if-exits\nFAKE"),
+            "error must not contain literal newline from key: {msg:?}"
+        );
+        assert!(
+            msg.contains('\u{FFFD}'),
+            "error should replace control char with U+FFFD: {msg:?}"
+        );
     }
 
     #[test]
-    fn convert_yaml_mapping_repo_warns_on_operator_level_if_exists() {
-        testing_logger::setup();
-        let yaml = r#"
-- repo:
-    url: https://example.com/foo
-    ref: main
-  if-exists: preserve
-"#;
-        // Parse succeeds — warning is non-fatal.
-        // (`if-exists:` on a repo operator at the operator level is
-        // unrecognized; spec decision #2 keeps the field on `IncludeOp` only.)
-        let schema = parse_original_format(yaml).unwrap();
-        assert!(matches!(&schema[0], Operation::Repo { .. }));
-        testing_logger::validate(|captured_logs| {
-            let warnings: Vec<_> = captured_logs
-                .iter()
-                .filter(|l| l.level == log::Level::Warn)
-                .collect();
+    fn parse_rejects_unknown_sibling_on_repo_and_merge_ops() {
+        for (op_name, bad_key, yaml) in [
+            (
+                "repo",
+                "if-exists",
+                "- repo:\n    url: https://example.com/foo\n    ref: main\n  if-exists: preserve\n",
+            ),
+            (
+                "yaml",
+                "also-bogus",
+                "- yaml:\n    auto-merge: ci.yaml\n  also-bogus: true\n",
+            ),
+            ("exclude", "bogus", "- exclude: ['*.tmp']\n  bogus: 1\n"),
+        ] {
+            let err = parse(yaml).expect_err(&format!(
+                "parse should return Err for unknown sibling on {op_name}"
+            ));
+            let msg = err.to_string();
+            assert!(msg.contains(bad_key), "op {op_name}: error: {msg}");
+            assert!(msg.contains(op_name), "op {op_name}: error: {msg}");
+        }
+    }
+
+    #[test]
+    fn parse_rejects_unknown_inner_fields_across_operators() {
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "repo",
+                "- repo:\n    url: ../upstream\n    bogus: 1\n",
+                "bogus",
+                "url",
+            ),
+            (
+                "yaml",
+                "- yaml:\n    source: extra-hooks.yml\n    dest: .pre-commit-config.yaml\n    path: repos\n    append: true\n",
+                "append",
+                "array_mode",
+            ),
+            (
+                "yaml",
+                "- yaml:\n    auto-merge: ci.yaml\n    array-mode: append_unique\n",
+                "array-mode",
+                "array_mode",
+            ),
+            (
+                "json",
+                "- json:\n    auto-merge: package.json\n    nonsense: true\n",
+                "nonsense",
+                "array_mode",
+            ),
+            (
+                "toml",
+                "- toml:\n    auto-merge: Cargo.toml\n    append: true\n",
+                "append",
+                "preserve-comments",
+            ),
+            (
+                "ini",
+                "- ini:\n    auto-merge: config.ini\n    bogus: 1\n",
+                "bogus",
+                "allow-duplicates",
+            ),
+            (
+                "markdown",
+                "- markdown:\n    auto-merge: README.md\n    bogus: 1\n",
+                "bogus",
+                "create-section",
+            ),
+            (
+                "xml",
+                "- xml:\n    auto-merge: config.xml\n    nonsense: true\n",
+                "nonsense",
+                "array_mode",
+            ),
+            (
+                "repo.with",
+                "- repo:\n    url: ../upstream\n    with:\n      - yaml:\n          auto-merge: ci.yaml\n          append: true\n",
+                "append",
+                "array_mode",
+            ),
+            (
+                "self",
+                "- self:\n    - yaml:\n        source: a.yaml\n        dest: b.yaml\n        append: true\n",
+                "append",
+                "array_mode",
+            ),
+        ];
+
+        for (label, yaml, bad_field, expected_hint) in cases {
+            let err = parse(yaml).expect_err(&format!(
+                "case {label}: unknown field `{bad_field}` must fail"
+            ));
+            let msg = err.to_string();
             assert!(
-                warnings
-                    .iter()
-                    .any(|w| w.body.contains("if-exists") && w.body.contains("repo")),
-                "expected warning about 'if-exists' on 'repo'; got {} warnings",
-                warnings.len()
+                msg.contains(bad_field),
+                "case {label}: error should name `{bad_field}`, got: {msg}"
             );
-        });
+            assert!(
+                msg.contains(expected_hint),
+                "case {label}: error hint should mention `{expected_hint}`, got: {msg}"
+            );
+        }
     }
 
     #[test]
@@ -4246,45 +4415,5 @@ mod tests {
             "non-string if-exists value should error: got {:?}",
             result
         );
-    }
-
-    #[test]
-    fn standard_format_silently_drops_unknown_sibling() {
-        testing_logger::setup();
-        let yaml = r#"
-- include: ["src/**"]
-  if-exits: preserve
-"#;
-        // Standard format goes through serde's derived path which silently
-        // drops unknown fields. Parsing succeeds with default if_exists.
-        let schema = parse(yaml).unwrap();
-        match &schema[0] {
-            Operation::Include { include, if_exists } => {
-                assert_eq!(
-                    *if_exists,
-                    IfExists::Overwrite,
-                    "default if_exists after serde-drop of typo key"
-                );
-                assert_eq!(
-                    include.if_exists,
-                    IfExists::Overwrite,
-                    "include.if_exists should also be default after normalize"
-                );
-            }
-            _ => panic!("expected Include"),
-        }
-        testing_logger::validate(|logs| {
-            let warns: Vec<_> = logs
-                .iter()
-                .filter(|l| l.level == log::Level::Warn)
-                .collect();
-            // Standard format does NOT warn — that's the documented behavior.
-            assert_eq!(
-                warns.len(),
-                0,
-                "standard format silently drops unknown siblings, no warning expected; got {:?}",
-                warns.iter().map(|l| &l.body).collect::<Vec<_>>()
-            );
-        });
     }
 }
