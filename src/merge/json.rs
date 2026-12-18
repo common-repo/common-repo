@@ -427,6 +427,10 @@ impl KeyedItems for JsonItems {
             other => other.to_string(),
         }
     }
+
+    fn key_str<'a>(&self, key: &'a JsonValue) -> Option<&'a str> {
+        key.as_str()
+    }
 }
 
 /// Apply a JSON merge operation to the filesystem
@@ -1650,6 +1654,48 @@ mod tests {
             let step = &parsed["steps"][0];
             assert_eq!(step["with"]["persist-credentials"], JsonValue::Bool(false));
             assert_eq!(step["with"]["fetch-depth"], JsonValue::Number(0.into()));
+        }
+
+        #[test]
+        fn test_json_merge_by_key_updates_bare_uses_in_place_on_sha_bump() {
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.json",
+                File::from_string(
+                    r#"{"steps": [{"uses": "actions/checkout@de0fac2", "with": {"persist-credentials": false}}]}"#,
+                ),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.json",
+                File::from_string(
+                    r#"{"steps": [{"uses": "actions/checkout@11bd719", "with": {"fetch-depth": 0}}]}"#,
+                ),
+            )
+            .unwrap();
+
+            let op = JsonMergeOp {
+                source: Some("source.json".to_string()),
+                dest: Some("dest.json".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                ..Default::default()
+            };
+
+            apply_json_merge_operation(&mut fs, &op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.json").unwrap();
+            let parsed: JsonValue = serde_json::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 1);
+            assert_eq!(
+                steps[0]["uses"],
+                JsonValue::String("actions/checkout@de0fac2".to_string())
+            );
+            assert_eq!(
+                steps[0]["with"]["persist-credentials"],
+                JsonValue::Bool(false)
+            );
+            assert_eq!(steps[0]["with"]["fetch-depth"], JsonValue::Number(0.into()));
         }
 
         #[test]
