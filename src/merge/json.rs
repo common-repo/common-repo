@@ -447,7 +447,7 @@ impl KeyedItems for JsonItems {
 ///
 /// Returns `Error::Merge` if:
 /// - Source file cannot be read
-/// - Source JSON is invalid
+/// - Source or destination JSON is invalid
 /// - Path navigation fails
 /// - Result cannot be serialized
 pub fn apply_json_merge_operation(fs: &mut MemoryFS, op: &JsonMergeOp) -> Result<()> {
@@ -470,8 +470,14 @@ pub fn apply_json_merge_operation(fs: &mut MemoryFS, op: &JsonMergeOp) -> Result
     let dest_existed = dest_read.is_some();
     let dest_content = dest_read.unwrap_or_else(|| "{}".to_string());
 
-    let mut dest_value: JsonValue =
-        serde_json::from_str(&dest_content).unwrap_or(JsonValue::Object(serde_json::Map::new()));
+    let mut dest_value: JsonValue = if dest_content.trim().is_empty() {
+        JsonValue::Object(serde_json::Map::new())
+    } else {
+        serde_json::from_str(&dest_content).map_err(|err| Error::Merge {
+            operation: "json merge".to_string(),
+            message: format!("Failed to parse destination JSON '{}': {}", dest_path, err),
+        })?
+    };
     let before_merge = dest_value.clone();
     let source_value: JsonValue =
         serde_json::from_str(&source_content).map_err(|err| Error::Merge {
@@ -1195,11 +1201,12 @@ mod tests {
         }
 
         #[test]
-        fn test_invalid_dest_json_defaults_to_empty_object() {
+        fn test_invalid_dest_json_returns_error() {
             let mut fs = MemoryFS::new();
             fs.add_file("source.json", File::from_string(r#"{"key": "value"}"#))
                 .unwrap();
-            fs.add_file("dest.json", File::from_string(r#"not valid json"#))
+            let broken_dest = "not valid json\n";
+            fs.add_file("dest.json", File::from_string(broken_dest))
                 .unwrap();
 
             let op = JsonMergeOp {
@@ -1208,7 +1215,35 @@ mod tests {
                 ..Default::default()
             };
 
-            // Invalid dest JSON defaults to empty object (line 205)
+            let result = apply_json_merge_operation(&mut fs, &op);
+            assert!(result.is_err(), "unparseable destination JSON must error");
+            let err_msg = format!("{}", result.unwrap_err());
+            assert!(
+                err_msg.contains("parse destination JSON") && err_msg.contains("dest.json"),
+                "error should name destination JSON path, got: {}",
+                err_msg
+            );
+            assert_eq!(
+                read_file_as_string(&fs, "dest.json").unwrap(),
+                broken_dest,
+                "unparseable destination bytes must be left untouched"
+            );
+        }
+
+        #[test]
+        fn test_empty_dest_json_defaults_to_empty_object() {
+            let mut fs = MemoryFS::new();
+            fs.add_file("source.json", File::from_string(r#"{"key": "value"}"#))
+                .unwrap();
+            fs.add_file("dest.json", File::from_string("   \n"))
+                .unwrap();
+
+            let op = JsonMergeOp {
+                source: Some("source.json".to_string()),
+                dest: Some("dest.json".to_string()),
+                ..Default::default()
+            };
+
             let result = apply_json_merge_operation(&mut fs, &op);
             assert!(result.is_ok());
 

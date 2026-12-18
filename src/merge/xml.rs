@@ -497,7 +497,7 @@ pub fn apply_xml_merge_operation(fs: &mut MemoryFS, op: &XmlMergeOp) -> Result<(
     let dest_root = if let Some(content) = dest_content {
         xot.parse(&content).map_err(|e| Error::Merge {
             operation: "xml merge".to_string(),
-            message: format!("Failed to parse destination XML: {}", e),
+            message: format!("Failed to parse destination XML '{}': {}", dest_path, e),
         })?
     } else {
         // Auto-create dest with root element matching source
@@ -1473,5 +1473,30 @@ mod tests {
                 captured_logs.iter().map(|l| &l.body).collect::<Vec<_>>()
             );
         });
+    }
+
+    #[test]
+    fn test_xml_merge_invalid_dest_returns_error_and_preserves_bytes() {
+        let mut fs = MemoryFS::new();
+        fs.add_file("source.xml", File::from_string("<root><a/></root>"))
+            .unwrap();
+        let broken_dest = "<root><unclosed>";
+        fs.add_file("dest.xml", File::from_string(broken_dest))
+            .unwrap();
+
+        let op = XmlMergeOp::new().source("source.xml").dest("dest.xml");
+        let result = apply_xml_merge_operation(&mut fs, &op);
+        assert!(result.is_err(), "unparseable destination XML must error");
+        let err_msg = result.unwrap_err().to_string();
+        assert!(
+            err_msg.contains("parse destination XML") && err_msg.contains("dest.xml"),
+            "error should name destination XML path, got: {}",
+            err_msg
+        );
+        assert_eq!(
+            read_file_as_string(&fs, "dest.xml").unwrap(),
+            broken_dest,
+            "unparseable destination bytes must be left untouched"
+        );
     }
 }

@@ -91,6 +91,29 @@ rule NoOpMergePreservesBytes {
 }
 
 -- --------------------------------------------------------------------------
+-- Unparseable Destination Handling
+-- --------------------------------------------------------------------------
+
+rule UnparseableDestinationErrors {
+    -- @status: Implemented
+    when: ApplyMerge(op, filesystem)
+    requires: filesystem.contains(op.effective_dest)
+    requires: not parseable(filesystem.read(op.effective_dest))
+
+    -- A syntactically invalid destination file raises a merge error naming
+    -- the destination path and leaves the destination bytes untouched,
+    -- rather than silently replacing the user's file with an empty stub.
+    ensures: Error(message: "Failed to parse destination ...")
+    ensures: filesystem.read(op.effective_dest) unchanged by the operation
+
+    @guidance
+        -- Applies to structured parsers that can fail: yaml, json, toml, xml.
+        -- Empty or whitespace-only existing destinations are treated as empty
+        -- documents (YAML null, JSON empty object, TOML empty table) rather
+        -- than parse errors.
+}
+
+-- --------------------------------------------------------------------------
 -- Missing Source Handling
 -- --------------------------------------------------------------------------
 

@@ -500,7 +500,7 @@ pub fn get_toml_type_name(value: &TomlValue) -> &'static str {
 ///
 /// Returns `Error::Merge` if:
 /// - Source file cannot be read
-/// - Source TOML is invalid
+/// - Source or destination TOML is invalid
 /// - Path navigation fails
 /// - Result cannot be serialized
 pub fn apply_toml_merge_operation(fs: &mut MemoryFS, op: &TomlMergeOp) -> Result<()> {
@@ -523,8 +523,10 @@ pub fn apply_toml_merge_operation(fs: &mut MemoryFS, op: &TomlMergeOp) -> Result
     let dest_existed = dest_read.is_some();
     let dest_content = dest_read.unwrap_or_default();
 
-    let mut dest_value: TomlValue =
-        toml::from_str(&dest_content).unwrap_or_else(|_| TomlValue::Table(toml::map::Map::new()));
+    let mut dest_value: TomlValue = toml::from_str(&dest_content).map_err(|err| Error::Merge {
+        operation: "toml merge".to_string(),
+        message: format!("Failed to parse destination TOML '{}': {}", dest_path, err),
+    })?;
     let before_merge = dest_value.clone();
     let source_value: TomlValue = toml::from_str(&source_content).map_err(|err| Error::Merge {
         operation: "toml merge".to_string(),
@@ -1781,12 +1783,12 @@ items = 42
         }
 
         #[test]
-        fn test_invalid_destination_toml_gets_replaced() {
+        fn test_invalid_destination_toml_returns_error() {
             let mut fs = MemoryFS::new();
             fs.add_file_string("source.toml", "[package]\nname = \"test\"")
                 .unwrap();
-            // Invalid TOML that will fail to parse - gets replaced with empty table
-            fs.add_file_string("dest.toml", "invalid = [").unwrap();
+            let broken_dest = "invalid = [\n";
+            fs.add_file_string("dest.toml", broken_dest).unwrap();
 
             let op = TomlMergeOp {
                 source: Some("source.toml".to_string()),
@@ -1795,7 +1797,35 @@ items = 42
                 ..Default::default()
             };
 
-            // This should succeed because invalid dest is replaced with empty table
+            let result = apply_toml_merge_operation(&mut fs, &op);
+            assert!(result.is_err(), "unparseable destination TOML must error");
+            let err_msg = result.unwrap_err().to_string();
+            assert!(
+                err_msg.contains("parse destination TOML") && err_msg.contains("dest.toml"),
+                "error should name destination TOML path, got: {}",
+                err_msg
+            );
+            assert_eq!(
+                read_file_as_string(&fs, "dest.toml").unwrap(),
+                broken_dest,
+                "unparseable destination bytes must be left untouched"
+            );
+        }
+
+        #[test]
+        fn test_empty_destination_toml_merges_cleanly() {
+            let mut fs = MemoryFS::new();
+            fs.add_file_string("source.toml", "[package]\nname = \"test\"")
+                .unwrap();
+            fs.add_file_string("dest.toml", "   \n").unwrap();
+
+            let op = TomlMergeOp {
+                source: Some("source.toml".to_string()),
+                dest: Some("dest.toml".to_string()),
+                path: None,
+                ..Default::default()
+            };
+
             let result = apply_toml_merge_operation(&mut fs, &op);
             assert!(result.is_ok());
 
