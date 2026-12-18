@@ -335,7 +335,7 @@ Standardize security tooling across projects.
     source: security-jobs.yml
     dest: .github/workflows/ci.yml
     path: jobs
-    append: true
+    array_mode: append
 ```
 
 ## Monorepo Patterns
@@ -415,7 +415,7 @@ Add dependencies without overwriting the whole file.
     source: shared-scripts.json
     dest: package.json
     path: scripts
-    append: true
+    array_mode: append
 ```
 
 **shared-dev-deps.json:**
@@ -476,7 +476,7 @@ Add hooks to an existing pre-commit configuration.
     source: extra-hooks.yml
     dest: .pre-commit-config.yaml
     path: repos
-    append: true
+    array_mode: append
 ```
 
 **extra-hooks.yml:**
