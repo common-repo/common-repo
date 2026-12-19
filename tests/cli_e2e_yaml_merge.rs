@@ -146,7 +146,7 @@ fn test_cli_yaml_merge_array_replace() {
 - yaml:
     source: source.yaml
     dest: dest.yaml
-    append: false
+    array_mode: replace
 "#,
         )
         .unwrap();

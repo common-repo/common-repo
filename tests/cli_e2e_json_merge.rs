@@ -311,7 +311,7 @@ fn test_cli_json_merge_replace_mode() {
     source: source.json
     dest: dest.json
     path: items
-    append: false
+    array_mode: replace
 "#,
         )
         .unwrap();

@@ -150,7 +150,7 @@ items = ["old1", "old2"]
     source: source.toml
     dest: dest.toml
     path: ""
-    append: false
+    array_mode: replace
 "#,
         )
         .unwrap();
@@ -264,7 +264,6 @@ items = ["item1", "item4"]
     source: source.toml
     dest: dest.toml
     path: ""
-    append: false
     array_mode: append_unique
 "#,
         )
