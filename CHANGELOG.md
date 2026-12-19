@@ -1,6 +1,18 @@
 # Changelog
 
 - - -
+## v0.38.5 - 2026-12-19
+#### Bug Fixes
+- (**config**) reject unknown fields on operators and fix stale append docs - (15e8125) - Jacob Alheid
+- (**merge**) derive action path before @ for unnamed uses: steps in merge_by_key - (ee317e7) - Jacob Alheid
+- (**merge**) error on unparseable destination instead of silently replacing - (e5a5bff) - Jacob Alheid
+#### Tests
+- (**e2e**) replace stale append: false with array_mode in merge tests - (90520a7) - Jacob Alheid
+#### Miscellaneous Chores
+- (**deps**) bump serde_json and url for security audit - (a6f25ba) - Jacob Alheid
+
+- - -
+
 ## v0.38.4 - 2026-11-04
 #### Bug Fixes
 - (**merge**) fall back to key candidates when an item lacks the explicit key - (ba56dde) - jathanism
