@@ -1,6 +1,12 @@
 # Changelog
 
 - - -
+## v0.38.6 - 2026-12-24
+#### Bug Fixes
+- (**ci**) build the aarch64-apple-darwin binary on macos-15 - (fbeec70) - Jacob Alheid
+
+- - -
+
 ## v0.38.5 - 2026-12-19
 #### Bug Fixes
 - (**config**) reject unknown fields on operators and fix stale append docs - (15e8125) - Jacob Alheid
