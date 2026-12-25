@@ -6,7 +6,9 @@
 use log::warn;
 use xot::Xot;
 
-use super::keyed::{log_replacement, plan_keyed_merge, resolve_key, KeyedItems, MergeSite};
+use super::keyed::{
+    item_matches_anchor, log_replacement, plan_keyed_merge, resolve_key, KeyedItems, MergeSite,
+};
 use super::{
     read_file_as_string, read_file_as_string_optional, write_string_to_file, PathSegment,
     XML_KEY_ATTRIBUTE_CANDIDATES,
@@ -31,7 +33,14 @@ pub(crate) struct XmlMergeContext<'a> {
 impl<'a> XmlMergeContext<'a> {
     /// The same context one element level down.
     fn child(&self, path: &'a str) -> Self {
-        Self { path, ..*self }
+        Self {
+            path,
+            mode: self.mode,
+            position: self.position.clone(),
+            array_key: self.array_key,
+            src_file: self.src_file,
+            dst_file: self.dst_file,
+        }
     }
 
     fn site(&self) -> MergeSite<'a> {
@@ -275,7 +284,7 @@ fn merge_repeated_elements(
     name_id: xot::NameId,
     ctx: &XmlMergeContext<'_>,
 ) -> Result<()> {
-    let position = ctx.position;
+    let position = &ctx.position;
     match ctx.mode {
         ArrayMergeMode::Replace => {
             // Remove all dest siblings with this name
@@ -299,7 +308,7 @@ fn merge_repeated_elements(
                         clone_subtree_into(xot, parent, src, insert_before)?;
                     }
                 }
-                InsertPosition::End => {
+                InsertPosition::End | InsertPosition::After(_) | InsertPosition::Before(_) => {
                     // Insert source siblings after the last dest sibling
                     let insert_after = dest_elems.last().copied();
                     // Find the node after the last dest element (if any)
@@ -334,7 +343,7 @@ fn merge_repeated_elements(
                         clone_subtree_into(xot, parent, src, insert_before)?;
                     }
                 }
-                InsertPosition::End => {
+                InsertPosition::End | InsertPosition::After(_) | InsertPosition::Before(_) => {
                     let insert_after = dest_elems.last().copied();
                     let insert_before = insert_after.and_then(|n| xot.next_sibling(n));
                     for &src in &unique_sources {
@@ -391,6 +400,33 @@ fn merge_repeated_elements(
                                 .filter(|&c| xot.element(c).is_some_and(|el| el.name() == name_id))
                                 .last();
                             let insert_before = last_of_group.and_then(|n| xot.next_sibling(n));
+                            clone_subtree_into(xot, parent, src, insert_before)?;
+                        }
+                    }
+                    InsertPosition::After(anchor) | InsertPosition::Before(anchor) => {
+                        let anchor_node = {
+                            let items = XmlItems { xot };
+                            xot.children(parent)
+                                .filter(|&c| xot.element(c).is_some_and(|el| el.name() == name_id))
+                                .find(|&c| item_matches_anchor(&items, &c, ctx.array_key, anchor))
+                        };
+                        let insert_before = match (anchor_node, position) {
+                            (Some(node), InsertPosition::After(_)) => xot.next_sibling(node),
+                            (Some(node), _) => Some(node),
+                            (None, _) => {
+                                warn!(
+                                    "{}: position anchor '{}' not found at path '{}'; appending new items at end",
+                                    ctx.dst_file, anchor, ctx.path
+                                );
+                                xot.children(parent)
+                                    .filter(|&c| {
+                                        xot.element(c).is_some_and(|el| el.name() == name_id)
+                                    })
+                                    .last()
+                                    .and_then(|n| xot.next_sibling(n))
+                            }
+                        };
+                        for &src in &new_sources {
                             clone_subtree_into(xot, parent, src, insert_before)?;
                         }
                     }
@@ -526,7 +562,7 @@ pub fn apply_xml_merge_operation(fs: &mut MemoryFS, op: &XmlMergeOp) -> Result<(
 
     let ctx = XmlMergeContext {
         mode: op.array_mode,
-        position: op.position,
+        position: op.position.clone(),
         array_key: op.key.as_deref(),
         path: op.path.as_deref().unwrap_or(""),
         src_file: source_path,
@@ -713,6 +749,60 @@ mod tests {
         assert!(
             new_pos < web_pos,
             "position=start must insert new elements before the group: {result}"
+        );
+    }
+
+    #[test]
+    fn merge_by_key_position_after_and_before_anchor() {
+        let mut fs = MemoryFS::new();
+        fs.add_file(
+            "source.xml",
+            File::from_string("<servers><server name=\"mise\" replicas=\"1\"/></servers>"),
+        )
+        .unwrap();
+        fs.add_file(
+            "dest.xml",
+            File::from_string(
+                "<servers><server name=\"checkout\" replicas=\"1\"/><server name=\"lint\" replicas=\"1\"/></servers>",
+            ),
+        )
+        .unwrap();
+
+        let op = XmlMergeOp::new()
+            .source("source.xml")
+            .dest("dest.xml")
+            .array_mode(ArrayMergeMode::MergeByKey)
+            .position(InsertPosition::After("checkout".to_string()));
+        apply_xml_merge_operation(&mut fs, &op).unwrap();
+
+        let result = read_file_as_string(&fs, "dest.xml").unwrap();
+        assert!(
+            result.contains(
+                "<server name=\"checkout\" replicas=\"1\"/><server name=\"mise\" replicas=\"1\"/><server name=\"lint\" replicas=\"1\"/>"
+            ),
+            "{result}"
+        );
+
+        fs.add_file(
+            "dest.xml",
+            File::from_string(
+                "<servers><server name=\"checkout\" replicas=\"1\"/><server name=\"lint\" replicas=\"1\"/></servers>",
+            ),
+        )
+        .unwrap();
+        let op = XmlMergeOp::new()
+            .source("source.xml")
+            .dest("dest.xml")
+            .array_mode(ArrayMergeMode::MergeByKey)
+            .position(InsertPosition::Before("lint".to_string()));
+        apply_xml_merge_operation(&mut fs, &op).unwrap();
+
+        let result = read_file_as_string(&fs, "dest.xml").unwrap();
+        assert!(
+            result.contains(
+                "<server name=\"checkout\" replicas=\"1\"/><server name=\"mise\" replicas=\"1\"/><server name=\"lint\" replicas=\"1\"/>"
+            ),
+            "{result}"
         );
     }
 

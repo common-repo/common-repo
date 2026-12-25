@@ -280,6 +280,12 @@ lists keyed by another field, set it explicitly (for example `key: repo` for
 pre-commit `repos[]`). See [Array Merge Modes](configuration.md#array-merge-modes)
 for the full rules.
 
+New items land at the end of the list by default. To place them next to an
+existing keyed item, set `position: {after: <key>}` or
+`position: {before: <key>}` on the `merge_by_key` operation; the anchor
+matches the same key field as the merge, and a missing anchor falls back to
+the end with a warning. See [Array Merge Modes](configuration.md#array-merge-modes).
+
 Matching by key means "this is the same item, bring it up to date", not
 "discard it and take the upstream copy" (issue #372): your fields win
 conflicts, consumer-only fields inside the item survive, and nested lists

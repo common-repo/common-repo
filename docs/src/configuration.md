@@ -681,7 +681,7 @@ The `path` option in merge operators supports multiple notations for navigating 
 | `path` | No | root | Path to merge at (see [Path Syntax](#path-syntax)) |
 | `array_mode` | No | replace | Array handling: `replace`, `append`, `append_unique`, or `merge_by_key` |
 | `key` | No | auto | Key field for `merge_by_key`: `name`, then `uses`, then `id` (see [Array Merge Modes](#array-merge-modes)) |
-| `position` | No | end | Where to insert array items: `start` or `end` (used with the `append`, `append_unique`, and `merge_by_key` modes) |
+| `position` | No | end | Where to insert array items: `start`, `end`, `{after: <key>}`, or `{before: <key>}` (used with the `append`, `append_unique`, and `merge_by_key` modes; anchored forms require `merge_by_key`) |
 
 *Either `source`+`dest` or `auto-merge` is required
 
@@ -739,6 +739,29 @@ existing merge to `merge_by_key`.
 instead of the end. It only affects the `append`, `append_unique`, and
 `merge_by_key` modes (for `merge_by_key`, where items with no matching
 destination key are inserted).
+
+With `merge_by_key`, `position` can also anchor new items to an existing
+keyed item:
+
+```yaml
+- yaml:
+    source: .common-repo/mise-action.yaml
+    dest: .github/workflows/ci.yaml
+    path: jobs.test.steps
+    array_mode: merge_by_key
+    position:
+      after: actions/checkout
+```
+
+`after: <key>` inserts new items immediately after the destination item whose
+key matches `<key>`, and `before: <key>` inserts them immediately before it.
+The anchor matches the same key field `merge_by_key` uses (explicit `key:`,
+otherwise `name`, `uses`, or `id`; for XML, the key attribute). For unnamed
+`uses:` steps the anchor matches the action path before `@`, so
+`after: actions/checkout` finds `actions/checkout@<sha>`. If no destination
+item matches the anchor, the new items are appended at the end and a warning
+is logged. Anchored positions are rejected on modes other than
+`merge_by_key`.
 
 #### Examples
 
@@ -866,7 +889,7 @@ on: [push, pull_request]
 | `path` | No | root | Dot-notation path to merge at |
 | `array_mode` | No | replace | Array handling: `replace`, `append`, `append_unique`, or `merge_by_key` |
 | `key` | No | auto | Key field for `merge_by_key`: `name`, then `uses`, then `id` (see [Array Merge Modes](#array-merge-modes)) |
-| `position` | No | end | Where to insert array items: `start` or `end` (used with the `append`, `append_unique`, and `merge_by_key` modes) |
+| `position` | No | end | Where to insert array items: `start`, `end`, `{after: <key>}`, or `{before: <key>}` (used with the `append`, `append_unique`, and `merge_by_key` modes; anchored forms require `merge_by_key`) |
 
 *Either `source`+`dest` or `auto-merge` is required
 
@@ -985,7 +1008,7 @@ two-space expanded format, when a merge actually changes its content.
 | `path` | No | root | Path to merge at (see [Path Syntax](#path-syntax)) |
 | `array_mode` | No | replace | Array handling: `replace`, `append`, `append_unique`, or `merge_by_key` |
 | `key` | No | auto | Key field for `merge_by_key`: `name`, then `uses`, then `id` (see [Array Merge Modes](#array-merge-modes)) |
-| `position` | No | end | Where to insert array items: `start` or `end` (used with the `append`, `append_unique`, and `merge_by_key` modes) |
+| `position` | No | end | Where to insert array items: `start`, `end`, `{after: <key>}`, or `{before: <key>}` (used with the `append`, `append_unique`, and `merge_by_key` modes; anchored forms require `merge_by_key`) |
 | `preserve-comments` | No | false | Keep comments in output |
 
 *Either `source`+`dest` or `auto-merge` is required
@@ -1103,7 +1126,7 @@ to revise.
 | `path` | No | root | Path to merge at, navigating by element local name (see [Path Syntax](#path-syntax)) |
 | `array_mode` | No | replace | Array handling for repeated sibling elements: `replace`, `append`, `append_unique`, or `merge_by_key` |
 | `key` | No | auto | Key **attribute** for `merge_by_key`: `name`, then `id` |
-| `position` | No | end | Where to insert new elements: `start` or `end` (used with the `append`, `append_unique`, and `merge_by_key` modes) |
+| `position` | No | end | Where to insert new elements: `start`, `end`, `{after: <key>}`, or `{before: <key>}` (used with the `append`, `append_unique`, and `merge_by_key` modes; anchored forms require `merge_by_key`) |
 
 *Either `source`+`dest` or `auto-merge` is required
 

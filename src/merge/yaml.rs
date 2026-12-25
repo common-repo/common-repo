@@ -110,7 +110,7 @@ pub fn navigate_yaml_value<'a>(
 pub struct YamlMergeContext<'a> {
     /// How to handle sequences
     pub mode: ArrayMergeMode,
-    /// Where to insert sequence items (start or end)
+    /// Where to insert sequence items (start, end, or anchored after/before a key)
     pub position: InsertPosition,
     /// Key field for merge_by_key mode (None auto-detects)
     pub array_key: Option<&'a str>,
@@ -165,7 +165,7 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
         src_file,
         dst_file,
         ..
-    } = *ctx;
+    } = ctx;
     let path = ctx.path.as_str();
 
     match target {
@@ -191,7 +191,9 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                                             new_seq.append(target_seq);
                                             *target_seq = new_seq;
                                         }
-                                        InsertPosition::End => {
+                                        InsertPosition::End
+                                        | InsertPosition::After(_)
+                                        | InsertPosition::Before(_) => {
                                             target_seq.extend(source_seq.iter().cloned());
                                         }
                                     },
@@ -214,7 +216,9 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                                                 new_seq.append(target_seq);
                                                 *target_seq = new_seq;
                                             }
-                                            InsertPosition::End => {
+                                            InsertPosition::End
+                                            | InsertPosition::After(_)
+                                            | InsertPosition::Before(_) => {
                                                 target_seq.extend(unique_items);
                                             }
                                         }
@@ -229,7 +233,7 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                                             &YamlItems,
                                             target_seq,
                                             source_seq,
-                                            array_key,
+                                            *array_key,
                                             position,
                                             &child_ctx.site(),
                                             |dest, source| {
@@ -283,7 +287,9 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                             new_seq.append(target_seq);
                             *target_seq = new_seq;
                         }
-                        InsertPosition::End => {
+                        InsertPosition::End
+                        | InsertPosition::After(_)
+                        | InsertPosition::Before(_) => {
                             target_seq.extend(source_seq.clone());
                         }
                     },
@@ -310,7 +316,9 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                                 new_seq.append(target_seq);
                                 *target_seq = new_seq;
                             }
-                            InsertPosition::End => {
+                            InsertPosition::End
+                            | InsertPosition::After(_)
+                            | InsertPosition::Before(_) => {
                                 target_seq.extend(unique_items);
                             }
                         }
@@ -321,7 +329,7 @@ pub fn merge_yaml_values(target: &mut YamlValue, source: &YamlValue, ctx: &YamlM
                             &YamlItems,
                             target_seq,
                             source_seq,
-                            array_key,
+                            *array_key,
                             position,
                             &ctx.site(),
                             |dest, source| merge_yaml_values(dest, source, &item_ctx),
@@ -477,7 +485,7 @@ pub fn apply_yaml_merge_operation(fs: &mut MemoryFS, op: &YamlMergeOp) -> Result
     let target = navigate_yaml_value(&mut dest_value, &path)?;
     let ctx = YamlMergeContext {
         mode: op.array_mode,
-        position: op.position,
+        position: op.position.clone(),
         array_key: op.key.as_deref(),
         path: path_str.to_string(),
         src_file: source_path,
@@ -2186,6 +2194,106 @@ mod tests {
             let steps = parsed["steps"].as_sequence().unwrap();
             assert_eq!(steps[0]["name"], YamlValue::String("New".to_string()));
             assert_eq!(steps[1]["name"], YamlValue::String("Old".to_string()));
+        }
+
+        #[test]
+        fn test_yaml_merge_by_key_position_after_and_before() {
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.yaml",
+                File::from_string("steps:\n  - name: Mise\n    run: mise install"),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.yaml",
+                File::from_string(
+                    "steps:\n  - name: Checkout\n    run: git checkout\n  - name: Lint\n    run: cargo clippy",
+                ),
+            )
+            .unwrap();
+
+            let after_op = YamlMergeOp {
+                source: Some("source.yaml".to_string()),
+                dest: Some("dest.yaml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::After("Checkout".to_string()),
+                ..Default::default()
+            };
+            apply_yaml_merge_operation(&mut fs, &after_op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.yaml").unwrap();
+            let parsed: YamlValue = serde_yaml::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_sequence().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"], YamlValue::String("Checkout".to_string()));
+            assert_eq!(steps[1]["name"], YamlValue::String("Mise".to_string()));
+            assert_eq!(steps[2]["name"], YamlValue::String("Lint".to_string()));
+
+            let before_op = YamlMergeOp {
+                source: Some("source.yaml".to_string()),
+                dest: Some("dest.yaml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::Before("Lint".to_string()),
+                ..Default::default()
+            };
+            fs.add_file(
+                "dest.yaml",
+                File::from_string(
+                    "steps:\n  - name: Checkout\n    run: git checkout\n  - name: Lint\n    run: cargo clippy",
+                ),
+            )
+            .unwrap();
+            apply_yaml_merge_operation(&mut fs, &before_op).unwrap();
+            let result = read_file_as_string(&fs, "dest.yaml").unwrap();
+            let parsed: YamlValue = serde_yaml::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_sequence().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"], YamlValue::String("Checkout".to_string()));
+            assert_eq!(steps[1]["name"], YamlValue::String("Mise".to_string()));
+            assert_eq!(steps[2]["name"], YamlValue::String("Lint".to_string()));
+        }
+
+        #[test]
+        fn test_yaml_merge_by_key_position_after_missing_anchor_falls_back_to_end() {
+            testing_logger::setup();
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.yaml",
+                File::from_string("steps:\n  - name: Mise\n    run: mise install"),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.yaml",
+                File::from_string("steps:\n  - name: Checkout\n    run: git checkout"),
+            )
+            .unwrap();
+
+            let op = YamlMergeOp {
+                source: Some("source.yaml".to_string()),
+                dest: Some("dest.yaml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::After("Missing".to_string()),
+                ..Default::default()
+            };
+            apply_yaml_merge_operation(&mut fs, &op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.yaml").unwrap();
+            let parsed: YamlValue = serde_yaml::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_sequence().unwrap();
+            assert_eq!(steps.len(), 2);
+            assert_eq!(steps[0]["name"], YamlValue::String("Checkout".to_string()));
+            assert_eq!(steps[1]["name"], YamlValue::String("Mise".to_string()));
+            testing_logger::validate(|captured_logs| {
+                assert!(
+                    captured_logs.iter().any(|log| {
+                        log.level == log::Level::Warn
+                            && log.body.contains("Missing")
+                            && log.body.contains("steps")
+                    }),
+                    "expected missing-anchor warning, got: {:?}",
+                    captured_logs.iter().map(|l| &l.body).collect::<Vec<_>>()
+                );
+            });
         }
 
         #[test]

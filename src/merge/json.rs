@@ -184,13 +184,13 @@ impl<'a> JsonMergeContext<'a> {
 /// * `target` - The target value to merge into (modified in place)
 /// * `source` - The source value to merge from
 /// * `mode` - How to handle array merging (Append, Replace, or AppendUnique)
-/// * `position` - Where to insert array items (Start or End)
+/// * `position` - Where to insert array items (start, end, or anchored after/before a key)
 /// * `ctx` - Merge context carrying path, file names, and warning collector
 pub fn merge_json_values(
     target: &mut JsonValue,
     source: &JsonValue,
     mode: ArrayMergeMode,
-    position: InsertPosition,
+    position: &InsertPosition,
     ctx: &mut JsonMergeContext<'_>,
 ) {
     match target {
@@ -213,7 +213,9 @@ pub fn merge_json_values(
                                             new_array.append(target_array);
                                             *target_array = new_array;
                                         }
-                                        InsertPosition::End => {
+                                        InsertPosition::End
+                                        | InsertPosition::After(_)
+                                        | InsertPosition::Before(_) => {
                                             target_array.extend(source_array.iter().cloned());
                                         }
                                     },
@@ -232,7 +234,9 @@ pub fn merge_json_values(
                                                 new_array.append(target_array);
                                                 *target_array = new_array;
                                             }
-                                            InsertPosition::End => {
+                                            InsertPosition::End
+                                            | InsertPosition::After(_)
+                                            | InsertPosition::Before(_) => {
                                                 target_array.extend(unique_items);
                                             }
                                         }
@@ -249,7 +253,7 @@ pub fn merge_json_values(
                                         // warnings inside an item are
                                         // logged by `merge_json_values`
                                         // itself.
-                                        let (item_mode, item_position) = (mode, position);
+                                        let (item_mode, item_position) = (mode, position.clone());
                                         let item_key = ctx.array_key.clone();
                                         let item_path = new_path.clone();
                                         let item_src = ctx.src_file;
@@ -270,7 +274,7 @@ pub fn merge_json_values(
                                                     dest,
                                                     source,
                                                     item_mode,
-                                                    item_position,
+                                                    &item_position,
                                                     &mut item_ctx,
                                                 );
                                             },
@@ -330,7 +334,9 @@ pub fn merge_json_values(
                             new_array.append(target_array);
                             *target_array = new_array;
                         }
-                        InsertPosition::End => {
+                        InsertPosition::End
+                        | InsertPosition::After(_)
+                        | InsertPosition::Before(_) => {
                             target_array.extend(source_array.clone());
                         }
                     },
@@ -349,13 +355,15 @@ pub fn merge_json_values(
                                 new_array.append(target_array);
                                 *target_array = new_array;
                             }
-                            InsertPosition::End => {
+                            InsertPosition::End
+                            | InsertPosition::After(_)
+                            | InsertPosition::Before(_) => {
                                 target_array.extend(unique_items);
                             }
                         }
                     }
                     ArrayMergeMode::MergeByKey => {
-                        let (item_mode, item_position) = (mode, position);
+                        let (item_mode, item_position) = (mode, position.clone());
                         let item_key = ctx.array_key.clone();
                         let item_path = ctx.path.clone();
                         let item_src = ctx.src_file;
@@ -375,7 +383,7 @@ pub fn merge_json_values(
                                     dest,
                                     source,
                                     item_mode,
-                                    item_position,
+                                    &item_position,
                                     &mut item_ctx,
                                 );
                             },
@@ -494,7 +502,7 @@ pub fn apply_json_merge_operation(fs: &mut MemoryFS, op: &JsonMergeOp) -> Result
     let mode = op.array_mode;
     let mut ctx = JsonMergeContext::new(source_path, dest_path);
     ctx.array_key = op.key.clone();
-    merge_json_values(target, &source_value, mode, op.position, &mut ctx);
+    merge_json_values(target, &source_value, mode, &op.position, &mut ctx);
 
     // A merge that leaves the parsed destination unchanged leaves its bytes
     // alone: the writer has fixed indentation and expansion rules, so
@@ -526,7 +534,7 @@ mod tests {
         position: InsertPosition,
     ) {
         let mut ctx = JsonMergeContext::new("source.json", "dest.json");
-        merge_json_values(target, source, mode, position, &mut ctx);
+        merge_json_values(target, source, mode, &position, &mut ctx);
     }
 
     mod navigate_json_value_tests {
@@ -1061,7 +1069,7 @@ mod tests {
                 &mut target,
                 &source,
                 ArrayMergeMode::Replace,
-                InsertPosition::End,
+                &InsertPosition::End,
                 &mut ctx,
             );
 
@@ -1086,7 +1094,7 @@ mod tests {
                 &mut target,
                 &source,
                 ArrayMergeMode::Replace,
-                InsertPosition::End,
+                &InsertPosition::End,
                 &mut ctx,
             );
 
@@ -1110,7 +1118,7 @@ mod tests {
                 &mut target,
                 &source,
                 ArrayMergeMode::Replace,
-                InsertPosition::End,
+                &InsertPosition::End,
                 &mut ctx,
             );
 
@@ -1134,7 +1142,7 @@ mod tests {
                 &mut target,
                 &source,
                 ArrayMergeMode::Replace,
-                InsertPosition::End,
+                &InsertPosition::End,
                 &mut ctx,
             );
 
@@ -1739,6 +1747,64 @@ mod tests {
             assert_eq!(members[0]["role"], JsonValue::String("admin".into()));
             // Keyless string item deduped by equality, not duplicated.
             assert_eq!(members[1], JsonValue::String("plain-string".into()));
+        }
+
+        #[test]
+        fn test_json_merge_by_key_position_after_and_before() {
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.json",
+                File::from_string(r#"{"steps": [{"name": "mise", "run": "mise install"}]}"#),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.json",
+                File::from_string(
+                    r#"{"steps": [{"name": "checkout", "run": "git checkout"}, {"name": "lint", "run": "cargo clippy"}]}"#,
+                ),
+            )
+            .unwrap();
+
+            let after_op = JsonMergeOp {
+                source: Some("source.json".to_string()),
+                dest: Some("dest.json".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::After("checkout".to_string()),
+                ..Default::default()
+            };
+            apply_json_merge_operation(&mut fs, &after_op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.json").unwrap();
+            let parsed: JsonValue = serde_json::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"], JsonValue::String("checkout".into()));
+            assert_eq!(steps[1]["name"], JsonValue::String("mise".into()));
+            assert_eq!(steps[2]["name"], JsonValue::String("lint".into()));
+
+            let before_op = JsonMergeOp {
+                source: Some("source.json".to_string()),
+                dest: Some("dest.json".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::Before("lint".to_string()),
+                ..Default::default()
+            };
+            fs.add_file(
+                "dest.json",
+                File::from_string(
+                    r#"{"steps": [{"name": "checkout", "run": "git checkout"}, {"name": "lint", "run": "cargo clippy"}]}"#,
+                ),
+            )
+            .unwrap();
+            apply_json_merge_operation(&mut fs, &before_op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.json").unwrap();
+            let parsed: JsonValue = serde_json::from_str(&result).unwrap();
+            let steps = parsed["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"], JsonValue::String("checkout".into()));
+            assert_eq!(steps[1]["name"], JsonValue::String("mise".into()));
+            assert_eq!(steps[2]["name"], JsonValue::String("lint".into()));
         }
     }
 
