@@ -77,6 +77,8 @@
 # A "fragment" is a partial file that gets merged into a complete destination file.
 
 # yaml: Merge YAML fragments (source, dest, path, array_mode, key, position, defer, auto-merge)
+# position accepts start, end, {after: <key>}, or {before: <key>}; anchored
+# forms require array_mode: merge_by_key.
 - yaml:
     source: fragment.yml
     dest: config.yml

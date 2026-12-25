@@ -383,7 +383,7 @@ pub(crate) fn make_explicit_merge_op(op: &Operation, source: &str, dest: &str) -
                 } else {
                     yaml.array_mode
                 },
-                position: yaml.position,
+                position: yaml.position.clone(),
                 key: yaml.key.clone(),
                 defer: None,
                 auto_merge: None,
@@ -399,7 +399,7 @@ pub(crate) fn make_explicit_merge_op(op: &Operation, source: &str, dest: &str) -
                 } else {
                     json.array_mode
                 },
-                position: json.position,
+                position: json.position.clone(),
                 key: json.key.clone(),
                 defer: None,
                 auto_merge: None,
@@ -415,7 +415,7 @@ pub(crate) fn make_explicit_merge_op(op: &Operation, source: &str, dest: &str) -
                 } else {
                     toml.array_mode
                 },
-                position: toml.position,
+                position: toml.position.clone(),
                 preserve_comments: toml.preserve_comments,
                 key: toml.key.clone(),
                 defer: None,
@@ -440,7 +440,7 @@ pub(crate) fn make_explicit_merge_op(op: &Operation, source: &str, dest: &str) -
                 section: markdown.section.clone(),
                 append: markdown.append,
                 level: markdown.level,
-                position: markdown.position,
+                position: markdown.position.clone(),
                 create_section: markdown.create_section,
                 defer: None,
                 auto_merge: None,
@@ -458,7 +458,7 @@ pub(crate) fn make_explicit_merge_op(op: &Operation, source: &str, dest: &str) -
                 } else {
                     xml.array_mode
                 },
-                position: xml.position,
+                position: xml.position.clone(),
                 key: xml.key.clone(),
                 defer: None,
                 auto_merge: None,

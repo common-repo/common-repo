@@ -204,7 +204,7 @@ pub fn apply_markdown_merge_operation(fs: &mut MemoryFS, op: &MarkdownMergeOp) -
                 }
                 dest_lines.splice(0..0, block);
             }
-            InsertPosition::End => {
+            InsertPosition::End | InsertPosition::After(_) | InsertPosition::Before(_) => {
                 if !dest_lines.is_empty() && !dest_lines.last().unwrap().trim().is_empty() {
                     dest_lines.push(String::new());
                 }

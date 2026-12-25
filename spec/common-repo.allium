@@ -53,7 +53,9 @@ value MergeBase {
 
 enum ArrayMergeMode { replace | append | append_unique | merge_by_key }
 
-enum InsertPosition { start | end }
+-- InsertPosition is start, end, or an anchored form {after: <key>} /
+-- {before: <key>} (anchored forms require array_mode: merge_by_key).
+enum InsertPosition { start | end | after | before }
 
 -- ==========================================================================
 -- External Entities
@@ -165,7 +167,7 @@ variant Self : Operation {
 --
 -- Structured formats (YAML, JSON, TOML) share a unified array merge model:
 -- array_mode (replace | append | append_unique | merge_by_key) + position
--- (start | end). merge_by_key additionally accepts an optional key field
+-- (start | end | after | before). merge_by_key additionally accepts an optional key field
 -- (String?) naming the item field (XML: attribute) to match on.
 -- All formats use array_mode + position enums consistently.
 --
@@ -343,6 +345,9 @@ rule ValidateMergeOperation {
             requires: op.auto_merge != null or (op.source != null and op.dest != null)
         if op.kind in {YamlMerge, JsonMerge, TomlMerge, XmlMerge}:
             requires: op.key = null or op.array_mode = merge_by_key
+            requires: op.position in {start, end} or op.array_mode = merge_by_key
+        if op.kind = MarkdownMerge:
+            requires: op.position in {start, end}
 
     @guidance
         -- A 'key' on any other array mode would be silently ignored;
