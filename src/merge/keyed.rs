@@ -289,6 +289,22 @@ fn log_ambiguous_derived_key(site: &MergeSite<'_>, key: &str) {
     );
 }
 
+/// Whether `item` carries the anchor key, either as its resolved key value
+/// or (for unnamed `uses:` items) as the derived action path before `@`.
+pub(crate) fn item_matches_anchor<A: KeyedItems>(
+    adapter: &A,
+    item: &A::Item,
+    explicit_key: Option<&str>,
+    anchor: &str,
+) -> bool {
+    if let Some((_, key)) = resolve_key(adapter, item, explicit_key) {
+        if adapter.key_text(&key) == anchor {
+            return true;
+        }
+    }
+    derived_uses_key(adapter, item, explicit_key).as_deref() == Some(anchor)
+}
+
 /// Apply [`plan_keyed_merge`] to a `Vec`-backed array in place, then insert
 /// the new items at `position`.
 ///
@@ -304,7 +320,7 @@ pub(crate) fn merge_vec_by_key<A, F>(
     target: &mut Vec<A::Item>,
     source: &[A::Item],
     explicit_key: Option<&str>,
-    position: InsertPosition,
+    position: &InsertPosition,
     site: &MergeSite<'_>,
     merge_item: F,
 ) where
@@ -345,13 +361,36 @@ pub(crate) fn merge_vec_by_key<A, F>(
         .iter()
         .map(|&idx| source[idx].clone())
         .collect();
-    match position {
-        InsertPosition::Start => {
-            let mut merged = new_items;
-            merged.append(target);
-            *target = merged;
+    let insert_at = match position {
+        InsertPosition::Start => Some(0),
+        InsertPosition::End => None,
+        InsertPosition::After(anchor) | InsertPosition::Before(anchor) => {
+            let anchor_idx = target
+                .iter()
+                .position(|item| item_matches_anchor(adapter, item, explicit_key, anchor));
+            match anchor_idx {
+                Some(idx) if matches!(position, InsertPosition::After(_)) => Some(idx + 1),
+                Some(idx) => Some(idx),
+                None => {
+                    let path = if site.path.is_empty() {
+                        "<root>"
+                    } else {
+                        site.path
+                    };
+                    warn!(
+                        "{}: position anchor '{}' not found at path '{}'; appending new items at end",
+                        site.dst_file, anchor, path
+                    );
+                    None
+                }
+            }
         }
-        InsertPosition::End => target.extend(new_items),
+    };
+    match insert_at {
+        Some(idx) => {
+            target.splice(idx..idx, new_items);
+        }
+        None => target.extend(new_items),
     }
 }
 
@@ -703,7 +742,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            InsertPosition::End,
+            &InsertPosition::End,
             &site(),
             merge_rec,
         );
@@ -737,7 +776,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            InsertPosition::End,
+            &InsertPosition::End,
             &site(),
             merge_rec,
         );
@@ -773,7 +812,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            InsertPosition::End,
+            &InsertPosition::End,
             &site(),
             merge_rec,
         );
@@ -798,7 +837,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            InsertPosition::Start,
+            &InsertPosition::Start,
             &site(),
             merge_rec,
         );
@@ -806,6 +845,113 @@ mod tests {
         assert_eq!(
             target,
             vec![rec(&[("name", "docs")]), rec(&[("name", "lint")])]
+        );
+    }
+
+    #[test]
+    fn merge_vec_by_key_inserts_new_after_anchor() {
+        let mut target = vec![rec(&[("name", "checkout")]), rec(&[("name", "lint")])];
+        let source = vec![
+            rec(&[("name", "mise")]),
+            rec(&[("name", "checkout"), ("run", "updated")]),
+        ];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::After("checkout".to_string()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![
+                rec(&[("name", "checkout"), ("run", "updated")]),
+                rec(&[("name", "mise")]),
+                rec(&[("name", "lint")]),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_vec_by_key_inserts_new_before_anchor() {
+        let mut target = vec![rec(&[("name", "checkout")]), rec(&[("name", "lint")])];
+        let source = vec![rec(&[("name", "mise")])];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::Before("lint".to_string()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![
+                rec(&[("name", "checkout")]),
+                rec(&[("name", "mise")]),
+                rec(&[("name", "lint")]),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_vec_by_key_missing_anchor_falls_back_to_end_with_warning() {
+        testing_logger::setup();
+        let mut target = vec![rec(&[("name", "checkout")])];
+        let source = vec![rec(&[("name", "mise")])];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::After("missing".to_string()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![rec(&[("name", "checkout")]), rec(&[("name", "mise")])]
+        );
+        testing_logger::validate(|captured_logs| {
+            let warning = captured_logs
+                .iter()
+                .find(|log| log.level == log::Level::Warn)
+                .expect("missing anchor should warn");
+            assert!(warning.body.contains("missing"));
+            assert!(warning.body.contains("steps"));
+        });
+    }
+
+    #[test]
+    fn merge_vec_by_key_anchor_matches_derived_uses_action_path() {
+        let mut target = vec![rec(&[("uses", "actions/checkout@11bd719")])];
+        let source = vec![rec(&[("uses", "jdx/mise-action@v2")])];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::After("actions/checkout".to_string()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![
+                rec(&[("uses", "actions/checkout@11bd719")]),
+                rec(&[("uses", "jdx/mise-action@v2")]),
+            ]
         );
     }
 }

@@ -259,6 +259,14 @@ rule ArrayMergeByKey {
                 item is new only if item not in dest
         if position = start:
             new items are inserted before dest
+        else if position = after:
+            new items are inserted immediately after the dest item whose key
+            matches the anchor (falling back to the end with a warning when
+            no dest item matches)
+        else if position = before:
+            new items are inserted immediately before the dest item whose key
+            matches the anchor (falling back to the end with a warning when
+            no dest item matches)
         else:
             new items are appended after dest
     ensures: every dest item not matched by any source item is preserved
@@ -276,6 +284,9 @@ rule ArrayMergeByKey {
         --
         -- XML resolves keys on attributes: key ?? [name, id]. XML items
         -- without a key attribute fall back to text-content uniqueness.
+        -- An anchored position matches the same key field as the merge; for
+        -- unnamed `uses:` steps the anchor matches the derived action path
+        -- before `@`. Anchored positions are only valid with merge_by_key.
         -- A matched XML element deep-merges like the lone same-name pair
         -- does, so the outcome does not depend on sibling count.
         -- The key field is chosen from the SOURCE item; a destination item
@@ -573,7 +584,9 @@ rule XmlRepeatedElements {
             -- ([key] ++ [name, id], first attribute present on the item),
             -- in place; keyless siblings fall back to
             -- text-content uniqueness; unmatched siblings are inserted at
-            -- position.
+            -- position (start, end, or anchored after/before a keyed
+            -- sibling, falling back to the end with a warning when the
+            -- anchor is absent).
             result = merge_siblings_by_key_attribute(dest_children, source_children, name, namespace, key, position)
 
     @guidance

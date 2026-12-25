@@ -195,7 +195,7 @@ pub fn navigate_toml_value<'a>(
 pub struct TomlMergeContext<'a> {
     /// How to handle arrays
     pub mode: ArrayMergeMode,
-    /// Where to insert array items (start or end)
+    /// Where to insert array items (start, end, or anchored after/before a key)
     pub position: InsertPosition,
     /// Key field for merge_by_key mode (None auto-detects)
     pub array_key: Option<&'a str>,
@@ -250,7 +250,7 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
         src_file,
         dst_file,
         ..
-    } = *ctx;
+    } = ctx;
     let path = ctx.path.as_str();
 
     match target {
@@ -274,7 +274,9 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                                             new_arr.append(target_array);
                                             *target_array = new_arr;
                                         }
-                                        InsertPosition::End => {
+                                        InsertPosition::End
+                                        | InsertPosition::After(_)
+                                        | InsertPosition::Before(_) => {
                                             target_array.extend(source_array.iter().cloned());
                                         }
                                     },
@@ -297,7 +299,9 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                                                 new_arr.append(target_array);
                                                 *target_array = new_arr;
                                             }
-                                            InsertPosition::End => {
+                                            InsertPosition::End
+                                            | InsertPosition::After(_)
+                                            | InsertPosition::Before(_) => {
                                                 target_array.extend(unique_items);
                                             }
                                         }
@@ -312,7 +316,7 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                                             &TomlItems,
                                             target_array,
                                             source_array,
-                                            array_key,
+                                            *array_key,
                                             position,
                                             &child_ctx.site(),
                                             |dest, source| {
@@ -365,7 +369,9 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                             new_arr.append(target_array);
                             *target_array = new_arr;
                         }
-                        InsertPosition::End => {
+                        InsertPosition::End
+                        | InsertPosition::After(_)
+                        | InsertPosition::Before(_) => {
                             target_array.extend(source_array.clone());
                         }
                     },
@@ -392,7 +398,9 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                                 new_arr.append(target_array);
                                 *target_array = new_arr;
                             }
-                            InsertPosition::End => {
+                            InsertPosition::End
+                            | InsertPosition::After(_)
+                            | InsertPosition::Before(_) => {
                                 target_array.extend(unique_items);
                             }
                         }
@@ -403,7 +411,7 @@ pub fn merge_toml_values(target: &mut TomlValue, source: &TomlValue, ctx: &TomlM
                             &TomlItems,
                             target_array,
                             source_array,
-                            array_key,
+                            *array_key,
                             position,
                             &ctx.site(),
                             |dest, source| merge_toml_values(dest, source, &item_ctx),
@@ -542,7 +550,7 @@ pub fn apply_toml_merge_operation(fs: &mut MemoryFS, op: &TomlMergeOp) -> Result
     let target = navigate_toml_value(&mut dest_value, &path)?;
     let ctx = TomlMergeContext {
         mode: op.array_mode,
-        position: op.position,
+        position: op.position.clone(),
         array_key: op.key.as_deref(),
         path: path_str.to_string(),
         src_file: source_path,
@@ -1272,6 +1280,64 @@ c = 3
             let mirrors = parsed["mirrors"].as_array().unwrap();
             assert_eq!(mirrors.len(), 1);
             assert_eq!(mirrors[0]["speed"].as_integer(), Some(100));
+        }
+
+        #[test]
+        fn test_toml_merge_by_key_position_after_and_before() {
+            let mut fs = MemoryFS::new();
+            fs.add_file(
+                "source.toml",
+                File::from_string("[[steps]]\nname = \"mise\"\nrun = \"mise install\""),
+            )
+            .unwrap();
+            fs.add_file(
+                "dest.toml",
+                File::from_string(
+                    "[[steps]]\nname = \"checkout\"\nrun = \"git checkout\"\n\n[[steps]]\nname = \"lint\"\nrun = \"cargo clippy\"",
+                ),
+            )
+            .unwrap();
+
+            let after_op = TomlMergeOp {
+                source: Some("source.toml".to_string()),
+                dest: Some("dest.toml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::After("checkout".to_string()),
+                ..Default::default()
+            };
+            apply_toml_merge_operation(&mut fs, &after_op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.toml").unwrap();
+            let parsed: TomlValue = result.parse().unwrap();
+            let steps = parsed["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"].as_str(), Some("checkout"));
+            assert_eq!(steps[1]["name"].as_str(), Some("mise"));
+            assert_eq!(steps[2]["name"].as_str(), Some("lint"));
+
+            let before_op = TomlMergeOp {
+                source: Some("source.toml".to_string()),
+                dest: Some("dest.toml".to_string()),
+                array_mode: ArrayMergeMode::MergeByKey,
+                position: InsertPosition::Before("lint".to_string()),
+                ..Default::default()
+            };
+            fs.add_file(
+                "dest.toml",
+                File::from_string(
+                    "[[steps]]\nname = \"checkout\"\nrun = \"git checkout\"\n\n[[steps]]\nname = \"lint\"\nrun = \"cargo clippy\"",
+                ),
+            )
+            .unwrap();
+            apply_toml_merge_operation(&mut fs, &before_op).unwrap();
+
+            let result = read_file_as_string(&fs, "dest.toml").unwrap();
+            let parsed: TomlValue = result.parse().unwrap();
+            let steps = parsed["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0]["name"].as_str(), Some("checkout"));
+            assert_eq!(steps[1]["name"].as_str(), Some("mise"));
+            assert_eq!(steps[2]["name"].as_str(), Some("lint"));
         }
     }
 

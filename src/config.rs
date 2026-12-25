@@ -219,12 +219,119 @@ pub enum ArrayMergeMode {
     MergeByKey,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum InsertPosition {
     Start,
     #[default]
     End,
+    /// Insert new keyed items immediately after the destination item with
+    /// this key. Only valid with `array_mode: merge_by_key`.
+    After(String),
+    /// Insert new keyed items immediately before the destination item with
+    /// this key. Only valid with `array_mode: merge_by_key`.
+    Before(String),
+}
+
+impl Serialize for InsertPosition {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        match self {
+            InsertPosition::Start => serializer.serialize_str("start"),
+            InsertPosition::End => serializer.serialize_str("end"),
+            InsertPosition::After(key) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("after", key)?;
+                map.end()
+            }
+            InsertPosition::Before(key) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("before", key)?;
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for InsertPosition {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct InsertPositionVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for InsertPositionVisitor {
+            type Value = InsertPosition;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("'start', 'end', {after: <key>}, or {before: <key>}")
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                match value {
+                    "start" => Ok(InsertPosition::Start),
+                    "end" => Ok(InsertPosition::End),
+                    other => Err(E::unknown_variant(
+                        other,
+                        &["start", "end", "after", "before"],
+                    )),
+                }
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let key: String = map
+                    .next_key()?
+                    .ok_or_else(|| serde::de::Error::custom("expected 'after' or 'before'"))?;
+                let anchor: String = map.next_value()?;
+                if map.next_key::<String>()?.is_some() {
+                    return Err(serde::de::Error::custom(
+                        "position accepts exactly one of 'after' or 'before'",
+                    ));
+                }
+                match key.as_str() {
+                    "after" => Ok(InsertPosition::After(anchor)),
+                    "before" => Ok(InsertPosition::Before(anchor)),
+                    other => Err(serde::de::Error::unknown_field(other, &["after", "before"])),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(InsertPositionVisitor)
+    }
+}
+
+/// Reject anchored `position: {after: ...}` / `position: {before: ...}` on
+/// operators that have no keyed array to anchor to.
+fn validate_insert_position(
+    position: &InsertPosition,
+    mode: Option<ArrayMergeMode>,
+    op_name: &str,
+) -> Result<()> {
+    if matches!(
+        position,
+        InsertPosition::After(_) | InsertPosition::Before(_)
+    ) && mode != Some(ArrayMergeMode::MergeByKey)
+    {
+        return Err(Error::ConfigParse {
+            message: format!(
+                "{}: 'position' with 'after' or 'before' is only valid with array_mode: merge_by_key",
+                op_name
+            ),
+            hint: Some(
+                "Set 'array_mode: merge_by_key', or use 'position: start' or 'position: end'"
+                    .to_string(),
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Reject `key:` on merge operators that are not in merge_by_key array mode,
@@ -283,7 +390,7 @@ pub struct YamlMergeOp {
     /// Key field for merge_by_key array mode (auto-detects name/uses/id when unset)
     #[serde(default)]
     pub key: Option<String>,
-    /// Position for array insertion (start or end)
+    /// Position for array insertion (start, end, or anchored after/before a key)
     #[serde(default)]
     pub position: InsertPosition,
     /// Mark this operation as deferred (applies when repo is used as an upstream)
@@ -318,6 +425,7 @@ impl YamlMergeOp {
             });
         }
         validate_array_key(self.key.as_deref(), self.array_mode, "YAML merge")?;
+        validate_insert_position(&self.position, Some(self.array_mode), "YAML merge")?;
         Ok(())
     }
 
@@ -423,7 +531,7 @@ pub struct JsonMergeOp {
     /// Key field for merge_by_key array mode (auto-detects name/uses/id when unset)
     #[serde(default)]
     pub key: Option<String>,
-    /// Position for array insertion (start or end)
+    /// Position for array insertion (start, end, or anchored after/before a key)
     #[serde(default)]
     pub position: InsertPosition,
     /// Mark this operation as deferred (applies when repo is used as an upstream)
@@ -456,7 +564,7 @@ pub struct TomlMergeOp {
     /// Key field for merge_by_key array mode (auto-detects name/uses/id when unset)
     #[serde(default)]
     pub key: Option<String>,
-    /// Position for array insertion (start or end)
+    /// Position for array insertion (start, end, or anchored after/before a key)
     #[serde(default)]
     pub position: InsertPosition,
     /// Mark this operation as deferred (applies when repo is used as an upstream)
@@ -489,6 +597,7 @@ impl TomlMergeOp {
             });
         }
         validate_array_key(self.key.as_deref(), self.array_mode, "TOML merge")?;
+        validate_insert_position(&self.position, Some(self.array_mode), "TOML merge")?;
         Ok(())
     }
 
@@ -604,6 +713,7 @@ impl JsonMergeOp {
             });
         }
         validate_array_key(self.key.as_deref(), self.array_mode, "JSON merge")?;
+        validate_insert_position(&self.position, Some(self.array_mode), "JSON merge")?;
         Ok(())
     }
 
@@ -885,6 +995,7 @@ impl MarkdownMergeOp {
                 ),
             });
         }
+        validate_insert_position(&self.position, None, "Markdown merge")?;
         Ok(())
     }
 
@@ -1014,7 +1125,7 @@ pub struct XmlMergeOp {
     /// Key attribute for merge_by_key array mode (auto-detects name/id when unset)
     #[serde(default)]
     pub key: Option<String>,
-    /// Position for array insertion (start or end)
+    /// Position for array insertion (start, end, or anchored after/before a key)
     #[serde(default)]
     pub position: InsertPosition,
     /// Mark this operation as deferred (applies when repo is used as an upstream)
@@ -1047,6 +1158,7 @@ impl XmlMergeOp {
             });
         }
         validate_array_key(self.key.as_deref(), self.array_mode, "XML merge")?;
+        validate_insert_position(&self.position, Some(self.array_mode), "XML merge")?;
         Ok(())
     }
 
@@ -3786,6 +3898,59 @@ mod tests {
         assert_eq!(start, InsertPosition::Start);
         let end: InsertPosition = serde_yaml::from_str("end").unwrap();
         assert_eq!(end, InsertPosition::End);
+        let after: InsertPosition = serde_yaml::from_str("after: actions/checkout").unwrap();
+        assert_eq!(after, InsertPosition::After("actions/checkout".to_string()));
+        let before: InsertPosition = serde_yaml::from_str("before: lint").unwrap();
+        assert_eq!(before, InsertPosition::Before("lint".to_string()));
+    }
+
+    #[test]
+    fn test_parse_merge_by_key_position_after() {
+        let yaml = r#"
+- yaml:
+    source: fragment.yml
+    dest: ci.yaml
+    array_mode: merge_by_key
+    position:
+      after: actions/checkout
+"#;
+        let schema = parse(yaml).expect("anchored position should parse");
+        match &schema[0] {
+            Operation::Yaml { yaml } => {
+                assert_eq!(
+                    yaml.position,
+                    InsertPosition::After("actions/checkout".to_string())
+                );
+            }
+            other => panic!("expected yaml op, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_validate_rejects_anchored_position_without_merge_by_key() {
+        let op = YamlMergeOp {
+            source: Some("s.yaml".to_string()),
+            dest: Some("d.yaml".to_string()),
+            array_mode: ArrayMergeMode::Append,
+            position: InsertPosition::After("actions/checkout".to_string()),
+            ..Default::default()
+        };
+        let err = op
+            .validate()
+            .expect_err("anchored position requires merge_by_key");
+        assert!(err.to_string().contains("merge_by_key"));
+    }
+
+    #[test]
+    fn test_validate_rejects_anchored_position_on_markdown() {
+        let op = MarkdownMergeOp {
+            source: Some("s.md".to_string()),
+            dest: Some("d.md".to_string()),
+            position: InsertPosition::Before("Installation".to_string()),
+            ..Default::default()
+        };
+        let err = op.validate().expect_err("markdown has no keyed array");
+        assert!(err.to_string().contains("merge_by_key"));
     }
 
     #[test]
