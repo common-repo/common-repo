@@ -1769,7 +1769,7 @@ mod tests {
                 source: Some("source.json".to_string()),
                 dest: Some("dest.json".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::After("checkout".to_string()),
+                position: InsertPosition::After("checkout".into()),
                 ..Default::default()
             };
             apply_json_merge_operation(&mut fs, &after_op).unwrap();
@@ -1786,7 +1786,7 @@ mod tests {
                 source: Some("source.json".to_string()),
                 dest: Some("dest.json".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::Before("lint".to_string()),
+                position: InsertPosition::Before("lint".into()),
                 ..Default::default()
             };
             fs.add_file(

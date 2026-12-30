@@ -29,7 +29,8 @@ value PathSegment {
 -- Enumerations
 -- ==========================================================================
 
--- ArrayMergeMode and InsertPosition enums are declared in common-repo.allium
+-- ArrayMergeMode, InsertPositionKind, and InsertPosition are declared in
+-- common-repo.allium
 
 -- ==========================================================================
 -- Cross-Cutting Rules
@@ -203,7 +204,7 @@ rule ArrayAppend {
     requires: mode = append
 
     ensures:
-        if position = start:
+        if position.kind = start:
             result = source + dest
         else:
             result = dest + source
@@ -217,7 +218,7 @@ rule ArrayAppendUnique {
     -- Add only source items not already present in destination.
     let unique_items = source where item not in dest
     ensures:
-        if position = start:
+        if position.kind = start:
             result = unique_items + dest
         else:
             result = dest + unique_items
@@ -257,16 +258,16 @@ rule ArrayMergeByKey {
             else:
                 -- Keyless items keep append_unique semantics.
                 item is new only if item not in dest
-        if position = start:
+        if position.kind = start:
             new items are inserted before dest
-        else if position = after:
-            new items are inserted immediately after the dest item whose key
-            matches the anchor (falling back to the end with a warning when
-            no dest item matches)
-        else if position = before:
-            new items are inserted immediately before the dest item whose key
-            matches the anchor (falling back to the end with a warning when
-            no dest item matches)
+        else if position.kind = after:
+            new items are inserted immediately after the first dest item whose
+            key matches position.anchor (falling back to the end with a warning
+            when no dest item matches)
+        else if position.kind = before:
+            new items are inserted immediately before the first dest item whose
+            key matches position.anchor (falling back to the end with a warning
+            when no dest item matches)
         else:
             new items are appended after dest
     ensures: every dest item not matched by any source item is preserved
@@ -287,7 +288,9 @@ rule ArrayMergeByKey {
         -- An anchored position matches the same key field as the merge; for
         -- unnamed `uses:` steps the anchor matches the derived action path
         -- before `@`. Anchored positions are only valid with merge_by_key.
-        -- A matched XML element deep-merges like the lone same-name pair
+        -- Duplicate anchors use the first matching destination item (document
+        -- order for XML). A matched XML element deep-merges like the lone
+        -- same-name pair
         -- does, so the outcome does not depend on sibling count.
         -- The key field is chosen from the SOURCE item; a destination item
         -- matches when it carries the same field with an equal value. Keys
@@ -372,8 +375,8 @@ rule JsonDeepMerge {
     ensures: JsonMerged(op, filesystem)
 
     @guidance
-        -- JSON now uses array_mode enum + InsertPosition enum, matching
-        -- YAML and TOML. Legacy boolean append field is preserved for
+        -- JSON now uses array_mode + InsertPosition, matching YAML and TOML.
+        -- Legacy boolean append field is preserved for
         -- backward-compatible deserialization.
 }
 
@@ -501,7 +504,7 @@ rule MarkdownCreateSection {
     ensures: SectionCreated(op, filesystem)
 
     ensures:
-        if op.position = start:
+        if op.position.kind = start:
             SectionInsertedAtStart(op, filesystem)
         else:
             SectionAppendedAtEnd(op, filesystem)
@@ -566,7 +569,7 @@ rule XmlRepeatedElements {
             result = replace_siblings(dest_children, source_children, name, namespace)
         if mode = append:
             -- Source siblings are added to the destination group.
-            if position = start:
+            if position.kind = start:
                 result = insert_siblings_before(dest_children, source_children, name, namespace)
             else:
                 result = insert_siblings_after(dest_children, source_children, name, namespace)
@@ -574,7 +577,7 @@ rule XmlRepeatedElements {
             -- Only add source siblings whose text content does not
             -- already appear in any destination sibling of the same name.
             let unique = source_children where text_content(item) not in dest_texts(dest_children, name, namespace)
-            if position = start:
+            if position.kind = start:
                 result = insert_siblings_before(dest_children, unique, name, namespace)
             else:
                 result = insert_siblings_after(dest_children, unique, name, namespace)

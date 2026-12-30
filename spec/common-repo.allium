@@ -55,7 +55,13 @@ enum ArrayMergeMode { replace | append | append_unique | merge_by_key }
 
 -- InsertPosition is start, end, or an anchored form {after: <key>} /
 -- {before: <key>} (anchored forms require array_mode: merge_by_key).
-enum InsertPosition { start | end | after | before }
+enum InsertPositionKind { start | end | after | before }
+
+value InsertPosition {
+    kind: InsertPositionKind
+    -- Required for after/before; null for start/end.
+    anchor: String?
+}
 
 -- ==========================================================================
 -- External Entities
@@ -167,9 +173,9 @@ variant Self : Operation {
 --
 -- Structured formats (YAML, JSON, TOML) share a unified array merge model:
 -- array_mode (replace | append | append_unique | merge_by_key) + position
--- (start | end | after | before). merge_by_key additionally accepts an optional key field
--- (String?) naming the item field (XML: attribute) to match on.
--- All formats use array_mode + position enums consistently.
+-- (start | end | after | before). merge_by_key additionally accepts an
+-- optional key field (String?) naming the item field (XML: attribute) to match on.
+-- All formats use array_mode + position consistently.
 --
 -- See detailed/merge-operations.allium for full merge semantics.
 -- --------------------------------------------------------------------------
@@ -343,11 +349,14 @@ rule ValidateMergeOperation {
         if op.kind in {YamlMerge, JsonMerge, TomlMerge, IniMerge, MarkdownMerge, XmlMerge}:
             requires: not (op.auto_merge != null and (op.source != null or op.dest != null))
             requires: op.auto_merge != null or (op.source != null and op.dest != null)
+        if op.kind in {YamlMerge, JsonMerge, TomlMerge, MarkdownMerge, XmlMerge}:
+            requires: op.position.kind in {start, end} implies op.position.anchor = null
+            requires: op.position.kind in {after, before} implies op.position.anchor != null
         if op.kind in {YamlMerge, JsonMerge, TomlMerge, XmlMerge}:
             requires: op.key = null or op.array_mode = merge_by_key
-            requires: op.position in {start, end} or op.array_mode = merge_by_key
+            requires: op.position.kind in {start, end} or op.array_mode = merge_by_key
         if op.kind = MarkdownMerge:
-            requires: op.position in {start, end}
+            requires: op.position.kind in {start, end}
 
     @guidance
         -- A 'key' on any other array mode would be silently ignored;

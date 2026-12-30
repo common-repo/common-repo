@@ -35,6 +35,7 @@
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Represents a tool requirement with version constraint
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,10 +227,10 @@ pub enum InsertPosition {
     End,
     /// Insert new keyed items immediately after the destination item with
     /// this key. Only valid with `array_mode: merge_by_key`.
-    After(String),
+    After(Arc<str>),
     /// Insert new keyed items immediately before the destination item with
     /// this key. Only valid with `array_mode: merge_by_key`.
-    Before(String),
+    Before(Arc<str>),
 }
 
 impl Serialize for InsertPosition {
@@ -243,12 +244,12 @@ impl Serialize for InsertPosition {
             InsertPosition::End => serializer.serialize_str("end"),
             InsertPosition::After(key) => {
                 let mut map = serializer.serialize_map(Some(1))?;
-                map.serialize_entry("after", key)?;
+                map.serialize_entry("after", &**key)?;
                 map.end()
             }
             InsertPosition::Before(key) => {
                 let mut map = serializer.serialize_map(Some(1))?;
-                map.serialize_entry("before", key)?;
+                map.serialize_entry("before", &**key)?;
                 map.end()
             }
         }
@@ -297,8 +298,8 @@ impl<'de> Deserialize<'de> for InsertPosition {
                     ));
                 }
                 match key.as_str() {
-                    "after" => Ok(InsertPosition::After(anchor)),
-                    "before" => Ok(InsertPosition::Before(anchor)),
+                    "after" => Ok(InsertPosition::After(anchor.into())),
+                    "before" => Ok(InsertPosition::Before(anchor.into())),
                     other => Err(serde::de::Error::unknown_field(other, &["after", "before"])),
                 }
             }
@@ -3899,9 +3900,29 @@ mod tests {
         let end: InsertPosition = serde_yaml::from_str("end").unwrap();
         assert_eq!(end, InsertPosition::End);
         let after: InsertPosition = serde_yaml::from_str("after: actions/checkout").unwrap();
-        assert_eq!(after, InsertPosition::After("actions/checkout".to_string()));
+        assert_eq!(after, InsertPosition::After("actions/checkout".into()));
         let before: InsertPosition = serde_yaml::from_str("before: lint").unwrap();
-        assert_eq!(before, InsertPosition::Before("lint".to_string()));
+        assert_eq!(before, InsertPosition::Before("lint".into()));
+    }
+
+    #[test]
+    fn test_insert_position_serialize_round_trip() {
+        let cases = [
+            (InsertPosition::Start, "start\n"),
+            (InsertPosition::End, "end\n"),
+            (
+                InsertPosition::After("actions/checkout".into()),
+                "after: actions/checkout\n",
+            ),
+            (InsertPosition::Before("lint".into()), "before: lint\n"),
+        ];
+
+        for (position, expected) in cases {
+            let yaml = serde_yaml::to_string(&position).unwrap();
+            assert_eq!(yaml, expected);
+            let round_trip: InsertPosition = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(round_trip, position);
+        }
     }
 
     #[test]
@@ -3919,7 +3940,7 @@ mod tests {
             Operation::Yaml { yaml } => {
                 assert_eq!(
                     yaml.position,
-                    InsertPosition::After("actions/checkout".to_string())
+                    InsertPosition::After("actions/checkout".into())
                 );
             }
             other => panic!("expected yaml op, got {:?}", other),
@@ -3932,7 +3953,7 @@ mod tests {
             source: Some("s.yaml".to_string()),
             dest: Some("d.yaml".to_string()),
             array_mode: ArrayMergeMode::Append,
-            position: InsertPosition::After("actions/checkout".to_string()),
+            position: InsertPosition::After("actions/checkout".into()),
             ..Default::default()
         };
         let err = op
@@ -3946,7 +3967,7 @@ mod tests {
         let op = MarkdownMergeOp {
             source: Some("s.md".to_string()),
             dest: Some("d.md".to_string()),
-            position: InsertPosition::Before("Installation".to_string()),
+            position: InsertPosition::Before("Installation".into()),
             ..Default::default()
         };
         let err = op.validate().expect_err("markdown has no keyed array");
