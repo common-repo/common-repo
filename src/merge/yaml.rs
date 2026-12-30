@@ -2216,7 +2216,7 @@ mod tests {
                 source: Some("source.yaml".to_string()),
                 dest: Some("dest.yaml".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::After("Checkout".to_string()),
+                position: InsertPosition::After("Checkout".into()),
                 ..Default::default()
             };
             apply_yaml_merge_operation(&mut fs, &after_op).unwrap();
@@ -2233,7 +2233,7 @@ mod tests {
                 source: Some("source.yaml".to_string()),
                 dest: Some("dest.yaml".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::Before("Lint".to_string()),
+                position: InsertPosition::Before("Lint".into()),
                 ..Default::default()
             };
             fs.add_file(
@@ -2272,7 +2272,7 @@ mod tests {
                 source: Some("source.yaml".to_string()),
                 dest: Some("dest.yaml".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::After("Missing".to_string()),
+                position: InsertPosition::After("Missing".into()),
                 ..Default::default()
             };
             apply_yaml_merge_operation(&mut fs, &op).unwrap();

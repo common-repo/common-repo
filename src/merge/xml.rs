@@ -772,7 +772,7 @@ mod tests {
             .source("source.xml")
             .dest("dest.xml")
             .array_mode(ArrayMergeMode::MergeByKey)
-            .position(InsertPosition::After("checkout".to_string()));
+            .position(InsertPosition::After("checkout".into()));
         apply_xml_merge_operation(&mut fs, &op).unwrap();
 
         let result = read_file_as_string(&fs, "dest.xml").unwrap();
@@ -794,7 +794,7 @@ mod tests {
             .source("source.xml")
             .dest("dest.xml")
             .array_mode(ArrayMergeMode::MergeByKey)
-            .position(InsertPosition::Before("lint".to_string()));
+            .position(InsertPosition::Before("lint".into()));
         apply_xml_merge_operation(&mut fs, &op).unwrap();
 
         let result = read_file_as_string(&fs, "dest.xml").unwrap();
@@ -803,6 +803,41 @@ mod tests {
                 "<server name=\"checkout\" replicas=\"1\"/><server name=\"mise\" replicas=\"1\"/><server name=\"lint\" replicas=\"1\"/>"
             ),
             "{result}"
+        );
+    }
+
+    #[test]
+    fn merge_by_key_duplicate_anchor_uses_first_and_preserves_source_order() {
+        let mut fs = MemoryFS::new();
+        fs.add_file(
+            "source.xml",
+            File::from_string("<servers><server name=\"mise\"/><server name=\"docs\"/></servers>"),
+        )
+        .unwrap();
+        fs.add_file(
+            "dest.xml",
+            File::from_string(
+                "<servers><server name=\"checkout\" id=\"first\"/><server name=\"lint\"/><server name=\"checkout\" id=\"second\"/></servers>",
+            ),
+        )
+        .unwrap();
+
+        let op = XmlMergeOp::new()
+            .source("source.xml")
+            .dest("dest.xml")
+            .array_mode(ArrayMergeMode::MergeByKey)
+            .position(InsertPosition::After("checkout".into()));
+        apply_xml_merge_operation(&mut fs, &op).unwrap();
+
+        let result = read_file_as_string(&fs, "dest.xml").unwrap();
+        let first = result.find("id=\"first\"").unwrap();
+        let mise = result.find("name=\"mise\"").unwrap();
+        let docs = result.find("name=\"docs\"").unwrap();
+        let lint = result.find("name=\"lint\"").unwrap();
+        let second = result.find("id=\"second\"").unwrap();
+        assert!(
+            first < mise && mise < docs && docs < lint && lint < second,
+            "new elements must follow the first anchor in source order: {result}"
         );
     }
 

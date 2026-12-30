@@ -112,4 +112,4 @@ template-vars:
 
 The v2 schema uses operators for flexible, composable configuration. All operators are documented in the [Configuration Reference](configuration.md).
 
-Available operators: `repo`, `include`, `exclude`, `rename`, `template`, `template-vars`, `tools`, `self`, `yaml`, `json`, `toml`, `ini`, `markdown`.
+Available operators: `repo`, `include`, `exclude`, `rename`, `template`, `template-vars`, `tools`, `self`, `yaml`, `json`, `toml`, `ini`, `markdown`, `xml`.

@@ -1302,7 +1302,7 @@ c = 3
                 source: Some("source.toml".to_string()),
                 dest: Some("dest.toml".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::After("checkout".to_string()),
+                position: InsertPosition::After("checkout".into()),
                 ..Default::default()
             };
             apply_toml_merge_operation(&mut fs, &after_op).unwrap();
@@ -1319,7 +1319,7 @@ c = 3
                 source: Some("source.toml".to_string()),
                 dest: Some("dest.toml".to_string()),
                 array_mode: ArrayMergeMode::MergeByKey,
-                position: InsertPosition::Before("lint".to_string()),
+                position: InsertPosition::Before("lint".into()),
                 ..Default::default()
             };
             fs.add_file(

@@ -356,6 +356,10 @@ pub(crate) fn merge_vec_by_key<A, F>(
         }
     }
 
+    if plan.new_items.is_empty() {
+        return;
+    }
+
     let new_items: Vec<A::Item> = plan
         .new_items
         .iter()
@@ -861,7 +865,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            &InsertPosition::After("checkout".to_string()),
+            &InsertPosition::After("checkout".into()),
             &site(),
             merge_rec,
         );
@@ -886,7 +890,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            &InsertPosition::Before("lint".to_string()),
+            &InsertPosition::Before("lint".into()),
             &site(),
             merge_rec,
         );
@@ -902,6 +906,37 @@ mod tests {
     }
 
     #[test]
+    fn merge_vec_by_key_duplicate_anchor_uses_first_and_preserves_source_order() {
+        let mut target = vec![
+            rec(&[("name", "checkout"), ("run", "first")]),
+            rec(&[("name", "lint")]),
+            rec(&[("name", "checkout"), ("run", "second")]),
+        ];
+        let source = vec![rec(&[("name", "mise")]), rec(&[("name", "docs")])];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::After("checkout".into()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![
+                rec(&[("name", "checkout"), ("run", "first")]),
+                rec(&[("name", "mise")]),
+                rec(&[("name", "docs")]),
+                rec(&[("name", "lint")]),
+                rec(&[("name", "checkout"), ("run", "second")]),
+            ]
+        );
+    }
+
+    #[test]
     fn merge_vec_by_key_missing_anchor_falls_back_to_end_with_warning() {
         testing_logger::setup();
         let mut target = vec![rec(&[("name", "checkout")])];
@@ -912,7 +947,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            &InsertPosition::After("missing".to_string()),
+            &InsertPosition::After("missing".into()),
             &site(),
             merge_rec,
         );
@@ -932,6 +967,36 @@ mod tests {
     }
 
     #[test]
+    fn merge_vec_by_key_missing_anchor_without_new_items_does_not_warn() {
+        testing_logger::setup();
+        let mut target = vec![rec(&[("name", "checkout"), ("run", "current")])];
+        let source = vec![rec(&[("name", "checkout"), ("run", "current")])];
+
+        merge_vec_by_key(
+            &RecItems,
+            &mut target,
+            &source,
+            None,
+            &InsertPosition::After("missing".into()),
+            &site(),
+            merge_rec,
+        );
+
+        assert_eq!(
+            target,
+            vec![rec(&[("name", "checkout"), ("run", "current")])]
+        );
+        testing_logger::validate(|captured_logs| {
+            assert!(
+                !captured_logs
+                    .iter()
+                    .any(|log| log.body.contains("position anchor")),
+                "a no-op merge must not warn about an unused anchor"
+            );
+        });
+    }
+
+    #[test]
     fn merge_vec_by_key_anchor_matches_derived_uses_action_path() {
         let mut target = vec![rec(&[("uses", "actions/checkout@11bd719")])];
         let source = vec![rec(&[("uses", "jdx/mise-action@v2")])];
@@ -941,7 +1006,7 @@ mod tests {
             &mut target,
             &source,
             None,
-            &InsertPosition::After("actions/checkout".to_string()),
+            &InsertPosition::After("actions/checkout".into()),
             &site(),
             merge_rec,
         );

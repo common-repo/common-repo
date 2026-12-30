@@ -760,7 +760,8 @@ otherwise `name`, `uses`, or `id`; for XML, the key attribute). For unnamed
 `uses:` steps the anchor matches the action path before `@`, so
 `after: actions/checkout` finds `actions/checkout@<sha>`. If no destination
 item matches the anchor, the new items are appended at the end and a warning
-is logged. Anchored positions are rejected on modes other than
+is logged. If multiple destination items match, the first one is used
+(document order for XML). Anchored positions are rejected on modes other than
 `merge_by_key`.
 
 #### Examples
