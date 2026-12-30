@@ -1,6 +1,14 @@
 # Changelog
 
 - - -
+## v0.39.0 - 2026-12-30
+#### Features
+- (**merge**) support anchored insert positions for keyed arrays - (4da7249) - sg-ubuntu-24.04
+#### Bug Fixes
+- (**merge**) harden anchored array insertion - (93413dc) - Jacob Alheid
+
+- - -
+
 ## v0.38.6 - 2026-12-24
 #### Bug Fixes
 - (**ci**) build the aarch64-apple-darwin binary on macos-15 - (fbeec70) - Jacob Alheid
