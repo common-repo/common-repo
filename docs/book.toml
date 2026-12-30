@@ -19,7 +19,6 @@ smart-punctuation = true
 [output.html.search]
 enable = true
 limit-results = 30
-use-hierarchical-headlines = true
 
 [output.html.fold]
 enable = true
