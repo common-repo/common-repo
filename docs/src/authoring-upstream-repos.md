@@ -494,15 +494,32 @@ projectName: my-app  # CamelCase
 
 ### Required vs Optional Variables
 
-Document which variables consumers must provide. In your template files, use sensible defaults where possible:
+In a file marked with the `template` operator, reference a variable with the
+`__COMMON_REPO__VARNAME__` sentinel, using exactly the name defined in
+`template-vars` (matching is case-sensitive):
 
 ```yaml
-# .github/workflows/ci.yml (in upstream repo)
+# .github/workflows/ci.yml (in upstream repo, marked as a template)
 name: CI
 
 env:
-  RUST_VERSION: ${{ vars.rust_version || '1.75' }}  # Optional with default
-  PROJECT_NAME: ${{ vars.project_name }}            # Required
+  RUST_VERSION: __COMMON_REPO__rust_version__
+  PROJECT_NAME: __COMMON_REPO__project_name__
+```
+
+There is no default-value syntax in the sentinel itself, and referencing a
+variable that has no value is an error. So:
+
+- **Required** variables are ones only the consumer can supply, such as
+  `project_name`. Document them as required (see below).
+- **Optional** variables get their default from a `template-vars` block in
+  the upstream repo itself, which consumers can override in their own
+  `.common-repo.yaml`:
+
+```yaml
+# Upstream repo: .common-repo.yaml
+- template-vars:
+    rust_version: "1.75"  # default; consumers may override
 ```
 
 ### Documenting Variables

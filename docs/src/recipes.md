@@ -45,6 +45,26 @@ A complete Rust CLI project with CI, pre-commit hooks, and conventional commits.
     - pre-commit: ">=3.0"
 ```
 
+The variables above are substituted wherever the
+`__COMMON_REPO__VARNAME__` sentinel appears in a file marked as a template.
+For example, in the inherited `Cargo.toml`:
+
+```toml
+[package]
+name = "__COMMON_REPO__project_name__"
+authors = ["__COMMON_REPO__author__"]
+description = "__COMMON_REPO__description__"
+```
+
+becomes, after `common-repo apply`:
+
+```toml
+[package]
+name = "my-cli"
+authors = ["Your Name"]
+description = "A command-line tool"
+```
+
 ### Python Project with UV
 
 Modern Python project using UV for dependency management.
