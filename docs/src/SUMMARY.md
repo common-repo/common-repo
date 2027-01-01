@@ -5,6 +5,7 @@
 # User Guide
 
 - [Getting Started](getting-started.md)
+- [Available Upstreams](available-upstreams.md)
 - [Update Workflow](update-workflow.md)
 - [File Filtering](file-filtering.md)
 - [Configuration Reference](configuration.md)

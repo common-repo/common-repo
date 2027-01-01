@@ -2,6 +2,8 @@
 
 This guide explains how to create and maintain upstream repositories that other projects can inherit from using common-repo.
 
+For working examples of upstream repositories, see [Available Upstreams](available-upstreams.md).
+
 ## What is an Upstream Repository?
 
 An **upstream repository** contains configuration files, templates, and standards that other repositories (consumers) can inherit—essentially a library of reusable project configurations.
