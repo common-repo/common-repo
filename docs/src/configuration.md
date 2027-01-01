@@ -299,10 +299,11 @@ Mark files for variable substitution. Files matching these glob patterns are sca
 
 Template files use the `__COMMON_REPO__VARNAME__` sentinel pattern for variable placeholders:
 
-```yaml
-# In a template file (e.g., Cargo.toml)
-name = "__COMMON_REPO__PROJECT_NAME__"
-version = "__COMMON_REPO__VERSION__"
+```toml
+# In a template file (e.g., Cargo.toml), using exactly the names
+# defined in `template-vars` below (matching is case-sensitive)
+name = "__COMMON_REPO__project_name__"
+version = "__COMMON_REPO__rust_version__"
 ```
 
 Variable names must be valid identifiers (`[A-Za-z_][A-Za-z0-9_]*`) and must not contain double underscores (`__`).
